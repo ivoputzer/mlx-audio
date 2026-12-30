@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url'
 import {
   clearCache,
   concat,
-  evalSync,
   max,
   memorySnapshot,
   slice,
@@ -16,11 +15,19 @@ import {
   tidy
 } from 'mlx-core'
 import { loadSafetensors } from 'mlx-core/io'
-import { randomNormal, randomSeed } from 'mlx-core/random'
+import { randomSeed } from 'mlx-core/random'
 import { QuantizedEmbedding, QuantizedLinear } from 'mlx-nn'
 import { loadWeights } from 'mlx-nn/io'
 import { clearMelFilterCache, logMelSpectrogram, melFilters } from 'mlx-audio'
 import { Whisper } from 'mlx-stt'
+import {
+  AdaIN1d,
+  BiLSTM,
+  Snake1d,
+  WeightNormConv1d,
+  WeightNormConvTranspose1d,
+  istftSynthesis
+} from 'mlx-tts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ORACLE_SCRIPT = path.join(__dirname, 'oracle.py')
@@ -97,7 +104,6 @@ describe('Python mlx / NumPy Differential Parity (Mel DSP + Whisper FP32 & 4-bit
 
   before(async () => {
     randomSeed(1)
-    tidy(() => evalSync(randomNormal([1])))
     clearMelFilterCache()
     clearCache()
     baselineMemory = memorySnapshot().active
@@ -115,6 +121,7 @@ describe('Python mlx / NumPy Differential Parity (Mel DSP + Whisper FP32 & 4-bit
   after(() => {
     if (bundle) bundle.dispose()
     if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true })
+    randomSeed(1)
     clearMelFilterCache()
     clearCache()
     const activeDelta = memorySnapshot().active - baselineMemory
@@ -188,5 +195,69 @@ describe('Python mlx / NumPy Differential Parity (Mel DSP + Whisper FP32 & 4-bit
     assert.ok(report.WhisperQ4Encoder <= 1e-4, `WhisperQ4Encoder maxAbsErr=${report.WhisperQ4Encoder}`)
     assert.ok(report.WhisperQ4FullLogits <= 1e-3, `WhisperQ4FullLogits maxAbsErr=${report.WhisperQ4FullLogits}`)
     assert.ok(report.WhisperQ4CachedLogits <= 1e-3, `WhisperQ4CachedLogits maxAbsErr=${report.WhisperQ4CachedLogits}`)
+  })
+
+  it('matches Python mlx / NumPy WeightNormConv1d, WeightNormConvTranspose1d, AdaIN1d, Snake1d, BiLSTM & ISTFTNet irfft', async () => {
+    const t = bundle.tensors
+
+    // 1. WeightNormConv1d (unfolded & folded)
+    {
+      using wnConv = new WeightNormConv1d(8, 12, 3, { stride: 1, padding: 2, dilation: 2 })
+      await loadWeights(wnConv, extractPrefixedWeights(t, 'tts_weights.wn_conv'), { strict: true })
+      using yUnfolded = wnConv(t['tts_io.wn_conv.x'])
+      report.WeightNormConv1d = maxAbsErr(yUnfolded, t['tts_io.wn_conv.out'])
+      wnConv.foldWeightNorm()
+      using yFolded = wnConv(t['tts_io.wn_conv.x'])
+      report.WeightNormConv1dFolded = maxAbsErr(yFolded, t['tts_io.wn_conv.out'])
+      assert.ok(report.WeightNormConv1d <= 1e-5, `WeightNormConv1d maxAbsErr=${report.WeightNormConv1d}`)
+      assert.ok(report.WeightNormConv1dFolded <= 1e-5, `WeightNormConv1dFolded maxAbsErr=${report.WeightNormConv1dFolded}`)
+    }
+
+    // 2. WeightNormConvTranspose1d (unfolded & folded)
+    {
+      using wnTconv = new WeightNormConvTranspose1d(8, 6, 4, { stride: 2, padding: 1 })
+      await loadWeights(wnTconv, extractPrefixedWeights(t, 'tts_weights.wn_tconv'), { strict: true })
+      using yUnfolded = wnTconv(t['tts_io.wn_tconv.x'])
+      report.WeightNormConvTranspose1d = maxAbsErr(yUnfolded, t['tts_io.wn_tconv.out'])
+      wnTconv.foldWeightNorm()
+      using yFolded = wnTconv(t['tts_io.wn_tconv.x'])
+      report.WeightNormConvTranspose1dFolded = maxAbsErr(yFolded, t['tts_io.wn_tconv.out'])
+      assert.ok(report.WeightNormConvTranspose1d <= 1e-5, `WeightNormConvTranspose1d maxAbsErr=${report.WeightNormConvTranspose1d}`)
+      assert.ok(report.WeightNormConvTranspose1dFolded <= 1e-5, `WeightNormConvTranspose1dFolded maxAbsErr=${report.WeightNormConvTranspose1dFolded}`)
+    }
+
+    // 3. AdaIN1d
+    {
+      using adain = new AdaIN1d(16, 8)
+      await loadWeights(adain, extractPrefixedWeights(t, 'tts_weights.adain'), { strict: true })
+      using yAdain = adain(t['tts_io.adain.x'], t['tts_io.adain.style'])
+      report.AdaIN1d = maxAbsErr(yAdain, t['tts_io.adain.out'])
+      assert.ok(report.AdaIN1d <= 1e-5, `AdaIN1d maxAbsErr=${report.AdaIN1d}`)
+    }
+
+    // 4. Snake1d
+    {
+      using snake = new Snake1d(8)
+      await loadWeights(snake, extractPrefixedWeights(t, 'tts_weights.snake'), { strict: true })
+      using ySnake = snake(t['tts_io.snake.x'])
+      report.Snake1d = maxAbsErr(ySnake, t['tts_io.snake.out'])
+      assert.ok(report.Snake1d <= 1e-6, `Snake1d maxAbsErr=${report.Snake1d}`)
+    }
+
+    // 5. BiLSTM
+    {
+      using bilstm = new BiLSTM(8, 10)
+      await loadWeights(bilstm, extractPrefixedWeights(t, 'tts_weights.bilstm'), { strict: true })
+      using yBilstm = bilstm(t['tts_io.bilstm.x'])
+      report.BiLSTM = maxAbsErr(yBilstm, t['tts_io.bilstm.out'])
+      assert.ok(report.BiLSTM <= 1e-5, `BiLSTM maxAbsErr=${report.BiLSTM}`)
+    }
+
+    // 6. ISTFTNet irfft + Hann overlap-add synthesis
+    {
+      using yIstft = istftSynthesis(t['tts_io.istft.mag'], t['tts_io.istft.phase'], { nFft: 20, hopLength: 5 })
+      report.ISTFTNetIrfftSynthesis = maxAbsErr(yIstft, t['tts_io.istft.out'])
+      assert.ok(report.ISTFTNetIrfftSynthesis <= 1e-5, `ISTFTNetIrfftSynthesis maxAbsErr=${report.ISTFTNetIrfftSynthesis}`)
+    }
   })
 })

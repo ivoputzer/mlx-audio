@@ -202,6 +202,116 @@ def run_cached_steps(model, xa, tokens):
     return mx.concatenate(pieces, axis=1)
 
 
+def ref_istft_synthesis_np(mag_np, phase_np, n_fft=20, hop_length=5):
+    spec = mag_np * (np.cos(phase_np) + 1j * np.sin(phase_np))
+    frames = np.fft.irfft(spec, n=n_fft, axis=-1).astype(np.float64)
+    win = 0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(n_fft, dtype=np.float64) / n_fft)
+    win_sq = win * win
+
+    batch, num_frames, _ = frames.shape
+    total_len = (num_frames - 1) * hop_length + n_fft
+    ola = np.zeros((batch, total_len), dtype=np.float64)
+    env = np.zeros((1, total_len), dtype=np.float64)
+
+    for idx in range(num_frames):
+        start = idx * hop_length
+        ola[:, start : start + n_fft] += frames[:, idx, :] * win[None, :]
+        env[:, start : start + n_fft] += win_sq[None, :]
+
+    trim = n_fft // 2
+    out = ola[:, trim : total_len - trim] / np.maximum(env[:, trim : total_len - trim], 1e-8)
+    return mx.array(out.astype(np.float32))
+
+
+def build_tts_parity_fixtures():
+    tts = {}
+
+    # 1. WeightNormConv1d (NLC: [2, 16, 8] -> [2, 16, 12], K=3, dilation=2, padding=2)
+    wn_x = mx.random.normal((2, 16, 8))
+    wn_v = mx.random.normal((12, 3, 8)) * 0.25
+    wn_g = mx.abs(mx.random.normal((12, 1, 1))) + 0.5
+    wn_b = mx.random.normal((12,)) * 0.1
+    wn_norm = mx.maximum(mx.linalg.norm(wn_v, axis=(1, 2), keepdims=True), 1e-12)
+    wn_w = wn_g * (wn_v / wn_norm)
+    wn_out = mx.conv1d(wn_x, wn_w, stride=1, padding=2, dilation=2) + wn_b
+
+    tts["tts_io.wn_conv.x"] = wn_x
+    tts["tts_io.wn_conv.out"] = wn_out
+    tts["tts_weights.wn_conv.weightV"] = wn_v
+    tts["tts_weights.wn_conv.weightG"] = wn_g
+    tts["tts_weights.wn_conv.bias"] = wn_b
+
+    # 2. WeightNormConvTranspose1d (NLC: [2, 10, 8] -> [2, 20, 6], IOK weightV=[8, 6, 4], weightG=[8, 1, 1], stride=2, pad=1)
+    wnt_x = mx.random.normal((2, 10, 8))
+    wnt_v = mx.random.normal((8, 6, 4)) * 0.25
+    wnt_g = mx.abs(mx.random.normal((8, 1, 1))) + 0.5
+    wnt_b = mx.random.normal((6,)) * 0.1
+    wnt_norm = mx.maximum(mx.linalg.norm(wnt_v, axis=(1, 2), keepdims=True), 1e-12)
+    wnt_w_iok = wnt_g * (wnt_v / wnt_norm)
+    wnt_w_oki = mx.transpose(wnt_w_iok, (1, 2, 0))
+    wnt_out = mx.conv_transpose1d(wnt_x, wnt_w_oki, stride=2, padding=1) + wnt_b
+
+    tts["tts_io.wn_tconv.x"] = wnt_x
+    tts["tts_io.wn_tconv.out"] = wnt_out
+    tts["tts_weights.wn_tconv.weightV"] = wnt_v
+    tts["tts_weights.wn_tconv.weightG"] = wnt_g
+    tts["tts_weights.wn_tconv.bias"] = wnt_b
+
+    # 3. AdaIN1d (NLC: x=[2, 14, 8], style=[2, 16])
+    adain_x = mx.random.normal((2, 14, 8))
+    adain_s = mx.random.normal((2, 16))
+    adain_fc = nn.Linear(16, 16, bias=True)
+    adain_mean = mx.mean(adain_x, axis=1, keepdims=True)
+    adain_var = mx.var(adain_x, axis=1, keepdims=True)
+    adain_normed = (adain_x - adain_mean) * mx.rsqrt(adain_var + 1e-5)
+    gamma, beta = mx.split(adain_fc(adain_s)[:, None, :], 2, axis=-1)
+    adain_out = (1.0 + gamma) * adain_normed + beta
+
+    tts["tts_io.adain.x"] = adain_x
+    tts["tts_io.adain.style"] = adain_s
+    tts["tts_io.adain.out"] = adain_out
+    tts["tts_weights.adain.fc.weight"] = adain_fc.weight
+    tts["tts_weights.adain.fc.bias"] = adain_fc.bias
+
+    # 4. Snake1d (NLC: x=[2, 14, 8], alpha=[1, 1, 8])
+    snake_x = mx.random.normal((2, 14, 8))
+    snake_alpha = mx.array([[[0.75, 1.25, 2.0, -1.5, 0.5, 3.0, -0.8, 1.1]]], dtype=mx.float32)
+    snake_out = snake_x + (mx.sin(snake_alpha * snake_x) ** 2) / snake_alpha
+
+    tts["tts_io.snake.x"] = snake_x
+    tts["tts_io.snake.out"] = snake_out
+    tts["tts_weights.snake.alpha"] = snake_alpha
+
+    # 5. BiLSTM (x=[2, 9, 8] -> [2, 9, 20] using mlx.nn.LSTM forward + reversed backward)
+    bilstm_x = mx.random.normal((2, 9, 8))
+    fwd_lstm = nn.LSTM(8, 10, bias=True)
+    bwd_lstm = nn.LSTM(8, 10, bias=True)
+    rev_idx = mx.array(list(range(8, -1, -1)), dtype=mx.int32)
+    h_fwd, _ = fwd_lstm(bilstm_x)
+    h_bwd_rev, _ = bwd_lstm(mx.take(bilstm_x, rev_idx, axis=1))
+    h_bwd = mx.take(h_bwd_rev, rev_idx, axis=1)
+    bilstm_out = mx.concatenate([h_fwd, h_bwd], axis=-1)
+
+    tts["tts_io.bilstm.x"] = bilstm_x
+    tts["tts_io.bilstm.out"] = bilstm_out
+    tts["tts_weights.bilstm.forwardLstm.Wx"] = fwd_lstm.Wx
+    tts["tts_weights.bilstm.forwardLstm.Wh"] = fwd_lstm.Wh
+    tts["tts_weights.bilstm.forwardLstm.bias"] = fwd_lstm.bias
+    tts["tts_weights.bilstm.backwardLstm.Wx"] = bwd_lstm.Wx
+    tts["tts_weights.bilstm.backwardLstm.Wh"] = bwd_lstm.Wh
+    tts["tts_weights.bilstm.backwardLstm.bias"] = bwd_lstm.bias
+
+    # 6. ISTFTNet irfft + Hann synthesis window + overlap-add (n_fft=20, hop_length=5, frames=25 -> 120 samples)
+    mag_np = np.exp(np.random.uniform(-1.5, 0.8, size=(2, 25, 11))).astype(np.float32)
+    phase_np = np.sin(np.random.uniform(-3.0, 3.0, size=(2, 25, 11))).astype(np.float32)
+    istft_out = ref_istft_synthesis_np(mag_np, phase_np, n_fft=20, hop_length=5)
+
+    tts["tts_io.istft.mag"] = mx.array(mag_np)
+    tts["tts_io.istft.phase"] = mx.array(phase_np)
+    tts["tts_io.istft.out"] = istft_out
+    return tts
+
+
 def main():
     out_path = sys.argv[1]
     mx.random.seed(1234)
@@ -281,6 +391,9 @@ def main():
     q4_params = {}
     flatten_tree("q4_weights", whisper_q4.parameters(), q4_params)
     tensors.update(q4_params)
+
+    # 4. Kokoro-82M / ISTFTNet vocoder & recurrent layer parity fixtures
+    tensors.update(build_tts_parity_fixtures())
 
     mx.eval(*tensors.values())
     mx.save_safetensors(out_path, tensors)

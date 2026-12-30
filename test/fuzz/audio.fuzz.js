@@ -27,6 +27,12 @@ import {
   formatTimestamp,
   formatVtt
 } from 'mlx-stt'
+import {
+  KokoroTokenizer,
+  normalizeText,
+  phonemize,
+  splitTextIntoChunks
+} from 'mlx-tts'
 
 function createMulberry32 (seed) {
   let t = seed >>> 0
@@ -60,6 +66,13 @@ export default async function * () {
   clearCache()
   const suiteStartActive = memorySnapshot().active
   const sharedTokenizer = WhisperTokenizer.fromPretrained(null, { n_vocab: 51866 })
+  const sharedKokoroTokenizer = new KokoroTokenizer()
+
+  const G2P_TOKEN_POOL = [
+    'Hello', 'Apple', 'Silicon', 'Dr.', 'Mr.', '$12.50', '2026', '99.5%', '21st',
+    '-42', '3.14', 'don\'t', 'making', 'walked', 'knight', 'nation', 'vision',
+    '/kˈoʊkəɹoʊ/', ',', '.', '!', '?', ';', '—', '\n', '🚀'
+  ]
 
   yield * fuzz(
     SEEDS,
@@ -182,6 +195,34 @@ export default async function * () {
       }
       assert.ok(formatSrt(dummyRes).includes('-->'))
       assert.ok(formatVtt(dummyRes).startsWith('WEBVTT'))
+
+      // 7. Kokoro English G2P text normalization, sentence/clause chunking & 178-symbol IPA tokenizer invariants
+      const g2pCount = randInt(rng, 2, 28)
+      const proseTokens = []
+      for (let g = 0; g < g2pCount; g++) {
+        proseTokens.push(pick(rng, G2P_TOKEN_POOL))
+      }
+      const rawProse = proseTokens.join(' ')
+      const normProse = normalizeText(rawProse)
+      assert.equal(normProse.includes('\0'), false)
+
+      const ipaStr = phonemize(rawProse)
+      const kokoroIds = sharedKokoroTokenizer.encode(ipaStr)
+      assert.equal(kokoroIds[0], 0)
+      assert.equal(kokoroIds[kokoroIds.length - 1], 0)
+      assert.ok(kokoroIds.every(id => Number.isInteger(id) && id >= 0 && id < sharedKokoroTokenizer.vocabSize))
+      const decodedIpa = sharedKokoroTokenizer.decode(kokoroIds)
+      assert.equal(decodedIpa, ipaStr.slice(0, decodedIpa.length))
+
+      const maxPhonemes = randInt(rng, 12, 120)
+      const chunks = splitTextIntoChunks(rawProse, {
+        maxPhonemes,
+        coalesce: rng() < 0.5
+      })
+      for (const ch of chunks) {
+        const chIds = sharedKokoroTokenizer.encode(ch.phonemes, { addSpecialTokens: false })
+        assert.ok(chIds.length >= 1 && chIds.length <= maxPhonemes)
+      }
 
       clearMelFilterCache()
       clearCache()
