@@ -16,6 +16,12 @@ export {
 } from './lib/dsp.js'
 
 export {
+  melFilters,
+  logMelSpectrogram,
+  clearMelFilterCache
+} from './lib/mel.js'
+
+export {
   loadAudio,
   playAudio
 } from './lib/macos.js'

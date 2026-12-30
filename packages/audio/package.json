@@ -38,6 +38,10 @@
       "types": "./lib/dsp.d.ts",
       "default": "./lib/dsp.js"
     },
+    "./mel": {
+      "types": "./lib/mel.d.ts",
+      "default": "./lib/mel.js"
+    },
     "./macos": {
       "types": "./lib/macos.d.ts",
       "default": "./lib/macos.js"
