@@ -33,6 +33,10 @@
     "./tokenizer": {
       "types": "./lib/tokenizer.d.ts",
       "default": "./lib/tokenizer.js"
+    },
+    "./whisper": {
+      "types": "./lib/whisper.d.ts",
+      "default": "./lib/whisper.js"
     }
   },
   "files": [

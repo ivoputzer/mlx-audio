@@ -6,3 +6,16 @@ export {
   bytesToUnicode,
   WhisperTokenizer
 } from './lib/tokenizer.js'
+
+export {
+  sinusoids,
+  normalizeWhisperConfig,
+  sanitizeWhisperWeights,
+  WhisperDecoderCache,
+  MultiHeadCrossAttention,
+  ResidualAttentionBlock,
+  AudioEncoder,
+  TextDecoder,
+  Whisper,
+  loadWhisper
+} from './lib/whisper.js'
