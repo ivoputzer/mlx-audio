@@ -1,0 +1,59 @@
+{
+  "name": "mlx-audio",
+  "version": "0.1.0",
+  "description": "Zero-dependency RIFF/WAVE audio codec, windowed-sinc resampler, macOS afconvert/afplay bridge, and Apple Silicon Metal log-Mel spectrogram DSP on mlx-core.",
+  "license": "MIT",
+  "author": "Ivo von Putzer Reibegg",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ivoputzer/mlx-audio.git",
+    "directory": "packages/audio"
+  },
+  "homepage": "https://github.com/ivoputzer/mlx-audio#readme",
+  "bugs": {
+    "url": "https://github.com/ivoputzer/mlx-audio/issues"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./wav": {
+      "types": "./lib/wav.d.ts",
+      "default": "./lib/wav.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "README.md",
+    "index.js",
+    "index.d.ts",
+    "lib/"
+  ],
+  "keywords": [
+    "mlx",
+    "apple-silicon",
+    "metal",
+    "audio",
+    "wav",
+    "mel-spectrogram",
+    "resample",
+    "dsp",
+    "whisper"
+  ],
+  "dependencies": {
+    "mlx-core": "^1.1.0"
+  }
+}
