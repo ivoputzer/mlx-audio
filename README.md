@@ -17,7 +17,7 @@ Pure-JavaScript Apple Silicon audio DSP, voice activity detection, Whisper speec
 
 ## Architecture & Dependency Graph
 
-All internal dependencies form a strict 4-layer acyclic DAG (teal = live `v0.1.0` releases; dashed crimson-rose = `0.0.0-draft.1` Phase 2/3 scaffolds published under `--tag draft`):
+All internal dependencies form a strict 4-layer acyclic DAG (teal = live `v0.1.0` releases; dashed crimson-rose = `0.0.0-draft.1` Phase 3 duplex voice scaffold published under `--tag draft`):
 
 ```mermaid
 flowchart LR
@@ -31,16 +31,16 @@ flowchart LR
   vad["mlx-vad"]:::live
 
   stt["mlx-stt"]:::live
-  tts["mlx-tts (draft)"]:::draft
+  tts["mlx-tts"]:::live
   voice["mlx-voice (draft)"]:::draft
 
   whisper["mlx-whisper"]:::live
   transcribe["mlx-transcribe"]:::live
   metalStt["metal-stt"]:::live
 
-  kokoro["mlx-kokoro (draft)"]:::draft
-  say["mlx-say (draft)"]:::draft
-  metalTts["metal-tts (draft)"]:::draft
+  kokoro["mlx-kokoro"]:::live
+  say["mlx-say"]:::live
+  metalTts["metal-tts"]:::live
 
   core --> nn
   core --> audio
@@ -52,7 +52,7 @@ flowchart LR
   stt & tts -.-> voice
 
   stt --> whisper & transcribe & metalStt
-  tts -.-> kokoro & say & metalTts
+  tts --> kokoro & say & metalTts
 ```
 
 ## Packages
@@ -65,10 +65,10 @@ flowchart LR
 | [`mlx-whisper`](./seo/whisper) | `seo/whisper` | `0.1.0` | Whisper-focused facade & `npx mlx-whisper` CLI over `mlx-stt`. |
 | [`mlx-transcribe`](./seo/transcribe) | `seo/transcribe` | `0.1.0` | Ergonomic transcription facade & `npx mlx-transcribe` CLI over `mlx-stt`. |
 | [`metal-stt`](./seo/metal-stt) | `seo/metal-stt` | `0.1.0` | Hardware-branded Apple Metal STT alias & `npx metal-stt` CLI over `mlx-stt`. |
-| [`mlx-tts`](./packages/tts) | `packages/tts` | `0.0.0-draft.1` | Phase 2 neural text-to-speech (`Kokoro-82M` StyleTTS2 + ISTFTNet at `24 kHz`) & `mlx-tts` CLI scaffold. |
-| [`mlx-kokoro`](./seo/kokoro) | `seo/kokoro` | `0.0.0-draft.1` | Phase 2 `Kokoro-82M` TTS facade & `npx mlx-kokoro` CLI over `mlx-tts`. |
-| [`mlx-say`](./seo/say) | `seo/say` | `0.0.0-draft.1` | Phase 2 drop-in neural `/usr/bin/say` facade & `npx mlx-say` CLI over `mlx-tts`. |
-| [`metal-tts`](./seo/metal-tts) | `seo/metal-tts` | `0.0.0-draft.1` | Phase 2 hardware-branded Apple Metal TTS alias & `npx metal-tts` CLI over `mlx-tts`. |
+| [`mlx-tts`](./packages/tts) | `packages/tts` | `0.1.0` | Apple Silicon neural text-to-speech (`Kokoro-82M` StyleTTS2 + ISTFTNet at `24 kHz`, zero-dep English G2P, streaming `AsyncGenerator`) & `mlx-tts` CLI. |
+| [`mlx-kokoro`](./seo/kokoro) | `seo/kokoro` | `0.1.0` | `Kokoro-82M` neural TTS facade & `npx mlx-kokoro` CLI over `mlx-tts`. |
+| [`mlx-say`](./seo/say) | `seo/say` | `0.1.0` | Drop-in neural macOS `/usr/bin/say` facade & `npx mlx-say` CLI over `mlx-tts`. |
+| [`metal-tts`](./seo/metal-tts) | `seo/metal-tts` | `0.1.0` | Hardware-branded Apple Metal TTS alias & `npx metal-tts` CLI over `mlx-tts`. |
 | [`mlx-voice`](./packages/voice) | `packages/voice` | `0.0.0-draft.1` | Phase 3 duplex voice session orchestrator (`mlx-vad` + `mlx-stt` + `mlx-tts`) & `mlx-voice` CLI scaffold. |
 
 ## Quick Start
@@ -100,6 +100,8 @@ console.log(srt)
 npx mlx-stt recording.m4a --model mlx-community/whisper-large-v3-turbo --format srt -o recording.srt
 npx mlx-whisper lecture.wav --language en --format vtt -o lecture.vtt
 npx metal-stt memo.caf --no-vad
+npx mlx-tts -v af_heart -o welcome.wav "Welcome to Apple Silicon neural speech!"
+echo "Build succeeded." | npx mlx-say -v af_heart
 ```
 
 ## Verification

@@ -62,6 +62,6 @@
     "mlx-audio": "^0.1.0",
     "mlx-vad": "^0.1.0",
     "mlx-stt": "^0.1.0",
-    "mlx-tts": "0.0.0-draft.1"
+    "mlx-tts": "^0.1.0"
   }
 }

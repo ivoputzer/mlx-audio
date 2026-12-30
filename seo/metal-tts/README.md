@@ -10,7 +10,9 @@
 
 Hardware-branded Apple Metal neural text-to-speech alias and `npx metal-tts` CLI over **`mlx-tts`**.
 
-> **Status**: Phase 2 (`0.0.0-draft.1`) workspace scaffold.
+```bash
+npx metal-tts -v am_adam -s 1.1 -o narration.wav "Synthesized natively on Apple Silicon Metal."
+```
 
 ## License
 

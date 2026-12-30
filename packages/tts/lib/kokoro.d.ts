@@ -233,49 +233,23 @@ export interface LoadKokoroOptions {
   foldWeightNorm?: boolean
 }
 
-export interface SynthesizeChunkMeta {
-  index: number
-  text: string
-  phonemes: string
-  samples: number
-  duration: number
-}
-
-export interface SynthesizeOptions {
-  model?: string
-  modelInstance?: KokoroModel | null
-  voice?: VoiceInput
-  speed?: number
-  seed?: number
-  phonemes?: boolean
-  lexicon?: Record<string, string> | null
-  maxPhonemes?: number
-  revision?: string
-  cacheDir?: string | null
-  dtype?: FloatingDTypeName
-}
-
-export interface SynthesizeResult {
-  audio: Float32Array
-  samples: Float32Array
-  sampleRate: number
-  duration: number
-  phonemes: string
-  voice: string
-  chunks: SynthesizeChunkMeta[]
-}
-
 export declare function loadKokoro (
   modelPathOrId?: string,
   options?: LoadKokoroOptions
 ): Promise<KokoroModel>
 
-export declare function synthesizeKokoro (
-  text: string,
-  options?: SynthesizeOptions
-): Promise<SynthesizeResult>
+export {
+  TtsPipeline,
+  loadTtsModel,
+  synthesizeStream,
+  synthesizeKokoro,
+  synthesize
+} from './synthesize.js'
 
-export declare function synthesize (
-  text: string,
-  options?: SynthesizeOptions
-): Promise<SynthesizeResult>
+export type {
+  SynthesizeChunkMeta,
+  SynthesizeStreamChunk,
+  SynthesizeOptions,
+  SynthesizeResult,
+  LoadTtsModelOptions
+} from './synthesize.js'

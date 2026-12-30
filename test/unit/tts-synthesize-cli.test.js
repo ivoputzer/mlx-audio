@@ -1,0 +1,303 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { Readable } from 'node:stream'
+import { describe, it, before, after } from 'node:test'
+import {
+  MLXError,
+  array,
+  clearCache,
+  memorySnapshot
+} from 'mlx-core'
+import { saveSafetensors } from 'mlx-core/io'
+import { randomSeed } from 'mlx-core/random'
+import { saveWeights } from 'mlx-nn'
+import { loadWav } from 'mlx-audio'
+import {
+  KokoroModel,
+  TtsPipeline,
+  loadKokoro,
+  loadTtsModel,
+  runTtsCli,
+  synthesize,
+  synthesizeStream
+} from 'mlx-tts'
+import * as synthSubpath from 'mlx-tts/synthesize'
+
+const MINI_CFG = Object.freeze({
+  n_token: 178,
+  hidden_dim: 32,
+  style_dim: 32,
+  dim_in: 16,
+  n_layer: 1,
+  max_conv_dim: 32,
+  max_dur: 4,
+  text_encoder_kernel_size: 3,
+  sample_rate: 24000,
+  plbert: {
+    embedding_size: 32,
+    hidden_size: 32,
+    num_attention_heads: 4,
+    intermediate_size: 64,
+    max_position_embeddings: 64,
+    num_hidden_layers: 1,
+    type_vocab_size: 2
+  },
+  istftnet: {
+    upsample_rates: [2, 2],
+    upsample_kernel_sizes: [4, 4],
+    upsample_initial_channel: 32,
+    resblock_kernel_sizes: [3],
+    resblock_dilation_sizes: [[1, 3]],
+    gen_istft_n_fft: 8,
+    gen_istft_hop_size: 2,
+    num_harmonics: 2
+  }
+})
+
+function createCaptureIo (extra = {}) {
+  let out = ''
+  let err = ''
+  return {
+    io: {
+      stdout: s => { out += s },
+      stderr: s => { err += s },
+      ...extra
+    },
+    getOut: () => out,
+    getErr: () => err
+  }
+}
+
+describe('mlx-tts TtsPipeline, synthesizeStream, WAV/afplay Integration & Full CLI', () => {
+  let baselineMemory = 0
+  let tmpDir = null
+
+  before(async () => {
+    randomSeed(202604)
+    clearCache()
+    baselineMemory = memorySnapshot().active
+
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mlx-tts-pipeline-'))
+    fs.mkdirSync(path.join(tmpDir, 'voices'))
+    fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify(MINI_CFG))
+
+    using builder = new KokoroModel(MINI_CFG)
+    await saveWeights(builder, path.join(tmpDir, 'model.safetensors'))
+
+    using vHeart = array(new Float32Array(64).fill(0.2), [1, 1, 64])
+    using vBella = array(new Float32Array(64).fill(0.35), [1, 1, 64])
+    await saveSafetensors(path.join(tmpDir, 'voices', 'af_heart.safetensors'), { voice: vHeart })
+    await saveSafetensors(path.join(tmpDir, 'voices', 'af_bella.safetensors'), { voice: vBella })
+  })
+
+  after(() => {
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true })
+    randomSeed(202604)
+    clearCache()
+    const delta = memorySnapshot().active - baselineMemory
+    assert.equal(delta, 0, `Expected 0 B active Unified Memory leak in tts-synthesize-cli suite, got ${delta} B`)
+  })
+
+  it('manages TtsPipeline lifecycle, loadTtsModel(), and streaming AsyncGenerator cancellation cleanly', async () => {
+    assert.equal(synthSubpath.TtsPipeline, TtsPipeline)
+    assert.equal(synthSubpath.loadTtsModel, loadTtsModel)
+    assert.equal(synthSubpath.synthesizeStream, synthesizeStream)
+
+    assert.throws(() => new TtsPipeline({}), MLXError)
+    await assert.rejects(() => loadTtsModel(), MLXError)
+    await assert.rejects(() => loadTtsModel(''), MLXError)
+    await assert.rejects(() => loadTtsModel(tmpDir, null), MLXError)
+
+    // Default options on TtsPipeline & loadTtsModel
+    {
+      const rawModel = await loadKokoro(tmpDir)
+      using directPipe = new TtsPipeline(rawModel)
+      assert.equal(directPipe.defaultVoice, 'af_heart')
+    }
+    {
+      using defaultPipe = await loadTtsModel(tmpDir)
+      assert.equal(defaultPipe.defaultVoice, 'af_heart')
+      assert.equal(defaultPipe.sampleRate, 24000)
+      const nullProto = Object.create(null)
+      const res = await defaultPipe.synthesize('Hi.', nullProto)
+      assert.equal(res.voice, 'af_heart')
+      assert.ok(res.audio.length > 0)
+    }
+
+    const pipe = await loadTtsModel(tmpDir, { voice: 'af_bella' })
+    assert.equal(pipe.defaultVoice, 'af_bella')
+    assert.equal(pipe.disposed, false)
+
+    // Stream sentence-by-sentence via pipe.stream() and synthesize(..., { modelInstance: pipe })
+    const streamed = []
+    for await (const chunk of pipe.stream('First sentence. Second sentence!')) {
+      streamed.push(chunk)
+    }
+    assert.equal(streamed.length, 2)
+    assert.equal(streamed[0].index, 0)
+    assert.equal(streamed[0].samples, streamed[0].audio)
+    assert.equal(streamed[1].index, 1)
+
+    const viaPipeInst = await synthesize('Hello pipeline.', { modelInstance: pipe })
+    assert.ok(viaPipeInst.audio.length > 0)
+
+    // Early break from auto-owned synthesizeStream disposes temporary model with 0 B leak
+    let seen = 0
+    for await (const chunk of synthesizeStream('One sentence. Two sentence.', { model: tmpDir })) {
+      seen++
+      if (chunk.index === 0) break
+    }
+    assert.equal(seen, 1)
+
+    // AbortSignal cancellation (pre-aborted, mid-loop between chunks, and mid-chunk during synthesizePhonemes)
+    const preAborted = new AbortController()
+    preAborted.abort()
+    await assert.rejects(
+      () => synthesizeStream('Hello.', { modelInstance: pipe, signal: preAborted.signal }).next(),
+      MLXError
+    )
+
+    const betweenChunks = new AbortController()
+    await assert.rejects(
+      async () => {
+        for await (const c of synthesizeStream('First. Second.', { modelInstance: pipe, signal: betweenChunks.signal })) {
+          if (c.index === 0) betweenChunks.abort()
+        }
+      },
+      MLXError
+    )
+
+    {
+      using hookModel = await loadKokoro(tmpDir)
+      const duringSynth = new AbortController()
+      const origSynth = hookModel.synthesizePhonemes.bind(hookModel)
+      hookModel.synthesizePhonemes = async (...args) => {
+        const res = await origSynth(...args)
+        duringSynth.abort()
+        return res
+      }
+      await assert.rejects(
+        () => synthesizeStream('Hello.', { modelInstance: hookModel, signal: duringSynth.signal }).next(),
+        MLXError
+      )
+    }
+
+    // Invalid signal / speed / options guards on synthesizeStream
+    await assert.rejects(() => synthesizeStream('Hi', null).next(), MLXError)
+    await assert.rejects(() => synthesizeStream('Hi', { speed: -1 }).next(), MLXError)
+    await assert.rejects(() => synthesizeStream('Hi', { signal: {} }).next(), MLXError)
+    await assert.rejects(() => synthesizeStream('Hi', { modelInstance: {} }).next(), MLXError)
+
+    // Dispose idempotence & post-dispose guards
+    assert.equal(pipe.dispose(), true)
+    assert.equal(pipe.dispose(), false)
+    assert.equal(pipe.disposed, true)
+    await assert.rejects(() => pipe.synthesize('after dispose'), MLXError)
+    assert.throws(() => pipe.stream('after dispose'), MLXError)
+    await assert.rejects(() => synthesize('after dispose', { modelInstance: pipe }), MLXError)
+  })
+
+  it('writes 24 kHz WAV files and invokes playAudio cleanly from synthesize() and runTtsCli()', async () => {
+    using model = await loadKokoro(tmpDir)
+    const wavOut = path.join(tmpDir, 'out.wav')
+
+    let playedSamples = null
+    let playedOpts = null
+    const mockPlay = async (samples, opts) => {
+      playedSamples = samples
+      playedOpts = opts
+    }
+    const controller = new AbortController()
+    const dummySpawn = () => {}
+
+    const res = await synthesize('Hello WAV export!', {
+      modelInstance: model,
+      outputPath: wavOut,
+      play: true,
+      playAudioImpl: mockPlay,
+      signal: controller.signal,
+      spawnImpl: dummySpawn
+    })
+    assert.equal(fs.existsSync(wavOut), true)
+    const decoded = await loadWav(wavOut)
+    assert.equal(decoded.sampleRate, 24000)
+    assert.equal(decoded.samples.length, res.audio.length)
+    assert.equal(playedSamples.length, res.audio.length)
+    assert.equal(playedOpts.sampleRate, 24000)
+    assert.equal(playedOpts.signal, controller.signal)
+    assert.equal(playedOpts.spawnImpl, dummySpawn)
+
+    // play: true on empty-phoneme output does not invoke playAudio
+    playedSamples = null
+    await synthesize('@@@', { modelInstance: model, play: true, playAudioImpl: mockPlay })
+    assert.equal(playedSamples, null)
+
+    await assert.rejects(() => synthesize('Hi', { modelInstance: model, playAudioImpl: 'bad' }), MLXError)
+
+    // CLI 1: -o <file.wav> defaults to no-play
+    const cliWav = path.join(tmpDir, 'cli.wav')
+    let cliPlayCount = 0
+    const cap1 = createCaptureIo({
+      playAudio: async () => { cliPlayCount++ }
+    })
+    const code1 = await runTtsCli(
+      ['-v', 'af_bella', '-s', '1.1', '-o', cliWav, 'Hello', 'CLI'],
+      cap1.io,
+      { binName: 'mlx-say', modelInstance: model }
+    )
+    assert.equal(code1, 0)
+    assert.equal(cliPlayCount, 0)
+    assert.equal(fs.existsSync(cliWav), true)
+    assert.ok(cap1.getOut().includes(cliWav))
+
+    // CLI 2: stdin string + default playback when -o is omitted
+    const cap2 = createCaptureIo({
+      stdin: 'Piped build complete!',
+      playAudio: async () => { cliPlayCount++ }
+    })
+    const code2 = await runTtsCli([], cap2.io, { binName: 'mlx-say', modelInstance: model })
+    assert.equal(code2, 0)
+    assert.equal(cliPlayCount, 1)
+    assert.equal(cap2.getOut(), '')
+
+    // CLI 3: stdin AsyncIterable (string & Buffer chunks) + --no-play + --phonemes
+    async function * streamChunks () {
+      yield 'həl'
+      yield Buffer.from('ˈoʊ', 'utf8')
+    }
+    const cap3 = createCaptureIo({ stdin: streamChunks() })
+    const code3 = await runTtsCli(['--phonemes', '--no-play'], cap3.io, { modelInstance: model })
+    assert.equal(code3, 0)
+    assert.ok(cap3.getOut().includes('Synthesized'))
+
+    // CLI 4: non-TTY process.stdin fallback & TTY missing-input error & invalid --speed
+    const origIsTty = process.stdin.isTTY
+    try {
+      Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true })
+      const capNoInput = createCaptureIo()
+      assert.equal(await runTtsCli([], capNoInput.io, { modelInstance: model }), 1)
+      assert.ok(capNoInput.getErr().includes('missing input text'))
+
+      const capBadSpeed = createCaptureIo()
+      assert.equal(await runTtsCli(['-s', '0', 'Hello'], capBadSpeed.io, { modelInstance: model }), 1)
+      assert.ok(capBadSpeed.getErr().includes('--speed'))
+
+      // Simulate non-TTY process.stdin pipe by temporarily swapping process.stdin getter
+      const fakeStdin = Readable.from([Buffer.from('   \n', 'utf8')])
+      fakeStdin.isTTY = false
+      const origStdinDesc = Object.getOwnPropertyDescriptor(process, 'stdin')
+      Object.defineProperty(process, 'stdin', { value: fakeStdin, configurable: true })
+      try {
+        const capEmptyPipe = createCaptureIo()
+        assert.equal(await runTtsCli([], capEmptyPipe.io, { modelInstance: model }), 1)
+        assert.ok(capEmptyPipe.getErr().includes('missing input text'))
+      } finally {
+        if (origStdinDesc) Object.defineProperty(process, 'stdin', origStdinDesc)
+      }
+    } finally {
+      Object.defineProperty(process.stdin, 'isTTY', { value: origIsTty, configurable: true })
+    }
+  })
+})

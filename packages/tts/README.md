@@ -8,16 +8,38 @@
 [![version](https://img.shields.io/npm/v/mlx-tts.svg?style=flat-square&colorB=007EC6)](https://www.npmjs.com/package/mlx-tts)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square&colorB=007EC6)](https://spdx.org/licenses/MIT)
 
-Apple Silicon neural text-to-speech (`Kokoro-82M` StyleTTS2 + ISTFTNet harmonic vocoder at `24 kHz`) and `mlx-tts` CLI for Node.js (`>= 24.0.0`), built on **`mlx-core`**, **`mlx-nn`**, and **`mlx-audio`**.
+Apple Silicon neural text-to-speech (`Kokoro-82M` StyleTTS2 + ISTFTNet harmonic vocoder at `24 kHz`), zero-dependency English G2P phonemizer, streaming `AsyncGenerator`, and `mlx-tts` CLI for Node.js (`>= 24.0.0`), built on **`mlx-core`**, **`mlx-nn`**, and **`mlx-audio`**.
 
-> **Status**: Phase 2 (`0.0.0-draft.1`) workspace scaffold. Full `Kokoro-82M` inference lands alongside `mlx-nn@0.2.0` (`WeightNorm`, `AdaIN1d`, `BiLSTM`).
+## Quick Start
+
+```js
+import { loadTtsModel, synthesize, synthesizeStream } from 'mlx-tts'
+
+// One-shot 24 kHz synthesis + WAV export
+const res = await synthesize('Welcome to Apple Silicon neural speech!', {
+  model: 'mlx-community/Kokoro-82M-bf16',
+  voice: 'af_heart',
+  outputPath: './welcome.wav'
+})
+console.log(res.duration, res.phonemes)
+
+// Sentence-by-sentence low-latency streaming with Symbol.dispose
+using tts = await loadTtsModel('mlx-community/Kokoro-82M-bf16', { voice: 'af_heart' })
+for await (const chunk of tts.stream('First sentence plays immediately. Second sentence follows.')) {
+  console.log(chunk.index, chunk.text, chunk.audio.length)
+}
+```
 
 ## Subpath Exports
 
 | Import Path | Contents |
 | :--- | :--- |
-| `mlx-tts` | `synthesize`, `synthesizeKokoro`, `loadKokoro`, `DEFAULT_KOKORO_MODEL`, `DEFAULT_KOKORO_VOICE`, `KOKORO_SAMPLE_RATE`, `runTtsCli`, `version` |
-| `mlx-tts/kokoro` | `synthesize`, `synthesizeKokoro`, `loadKokoro`, `DEFAULT_KOKORO_MODEL`, `DEFAULT_KOKORO_VOICE`, `KOKORO_SAMPLE_RATE`, `ERR_MLX_TTS_NOT_IMPLEMENTED` |
+| `mlx-tts` | `synthesize`, `synthesizeStream`, `loadTtsModel`, `TtsPipeline`, `KokoroModel`, `loadKokoro`, `loadVoice`, `blendVoices`, `phonemize`, `KokoroTokenizer`, `runTtsCli` |
+| `mlx-tts/kokoro` | `KokoroModel`, `loadKokoro`, `loadVoice`, `blendVoices`, `stftTransform`, `istftSynthesis`, `synthesize`, `synthesizeStream`, `loadTtsModel` |
+| `mlx-tts/synthesize` | `TtsPipeline`, `loadTtsModel`, `synthesizeStream`, `synthesizeKokoro`, `synthesize` |
+| `mlx-tts/phonemize` | `ENGLISH_LEXICON`, `numberToWords`, `normalizeText`, `phonemizeWordByRules`, `phonemize`, `splitTextIntoChunks` |
+| `mlx-tts/tokenizer` | `KokoroTokenizer`, `KOKORO_DEFAULT_VOCAB`, `KOKORO_DEFAULT_N_TOKEN`, `MAX_KOKORO_PHONEMES` |
+| `mlx-tts/layers` | `WeightNormConv1d`, `WeightNormConvTranspose1d`, `AdaIN1d`, `AdaLayerNorm`, `Snake1d`, `AdaINResBlock1d`, `LSTM`, `BiLSTM` |
 | `mlx-tts/cli` | `runTtsCli` |
 
 ## License

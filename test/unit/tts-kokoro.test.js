@@ -395,6 +395,7 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
 
         assert.throws(() => builder('bad', refStyle1d), MLXError)
         assert.throws(() => builder.forwardFromIds([0, 0], refStyle1d), MLXError)
+        assert.throws(() => builder.forwardFromIds([0, 43, 0], refStyle1d, { speed: 0 }), MLXError)
         assert.throws(() => builder.forwardFromIds('bad', refStyle1d), MLXError)
         using badStyle = zeros([10])
         assert.throws(() => builder.forwardFromIds([0, 43, 0], badStyle), MLXError)

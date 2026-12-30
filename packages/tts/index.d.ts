@@ -78,9 +78,7 @@ export {
   loadVoice,
   blendVoices,
   KokoroModel,
-  loadKokoro,
-  synthesizeKokoro,
-  synthesize
+  loadKokoro
 } from './lib/kokoro.js'
 
 export type {
@@ -94,12 +92,24 @@ export type {
   KokoroModelOptions,
   KokoroForwardOptions,
   SynthesizePhonemesOptions,
-  LoadKokoroOptions,
-  SynthesizeChunkMeta,
-  LoadKokoroOptions as KokoroLoadOptions,
-  SynthesizeOptions,
-  SynthesizeResult
+  LoadKokoroOptions
 } from './lib/kokoro.js'
+
+export {
+  TtsPipeline,
+  loadTtsModel,
+  synthesizeStream,
+  synthesizeKokoro,
+  synthesize
+} from './lib/synthesize.js'
+
+export type {
+  SynthesizeChunkMeta,
+  SynthesizeStreamChunk,
+  SynthesizeOptions,
+  SynthesizeResult,
+  LoadTtsModelOptions
+} from './lib/synthesize.js'
 
 export {
   runTtsCli

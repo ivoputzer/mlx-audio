@@ -1,4 +1,4 @@
-export const version = '0.0.0-draft.1'
+export const version = '0.1.0'
 
 export {
   WeightNormConv1d,
@@ -48,10 +48,16 @@ export {
   loadVoice,
   blendVoices,
   KokoroModel,
-  loadKokoro,
+  loadKokoro
+} from './lib/kokoro.js'
+
+export {
+  TtsPipeline,
+  loadTtsModel,
+  synthesizeStream,
   synthesizeKokoro,
   synthesize
-} from './lib/kokoro.js'
+} from './lib/synthesize.js'
 
 export {
   runTtsCli

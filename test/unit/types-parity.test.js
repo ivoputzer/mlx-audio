@@ -47,13 +47,14 @@ const WORKSPACES = [
   {
     dir: 'packages/tts',
     name: 'mlx-tts',
-    version: '0.0.0-draft.1',
+    version: '0.1.0',
     entrypoints: [
       ['mlx-tts', 'index.d.ts'],
       ['mlx-tts/layers', 'lib/layers.d.ts'],
       ['mlx-tts/tokenizer', 'lib/tokenizer.d.ts'],
       ['mlx-tts/phonemize', 'lib/phonemize.d.ts'],
       ['mlx-tts/kokoro', 'lib/kokoro.d.ts'],
+      ['mlx-tts/synthesize', 'lib/synthesize.d.ts'],
       ['mlx-tts/cli', 'lib/cli.d.ts']
     ],
     privatePath: 'mlx-tts/lib/kokoro.js',
@@ -100,7 +101,7 @@ const WORKSPACES = [
   {
     dir: 'seo/kokoro',
     name: 'mlx-kokoro',
-    version: '0.0.0-draft.1',
+    version: '0.1.0',
     entrypoints: [
       ['mlx-kokoro', 'index.d.ts']
     ],
@@ -109,7 +110,7 @@ const WORKSPACES = [
   {
     dir: 'seo/say',
     name: 'mlx-say',
-    version: '0.0.0-draft.1',
+    version: '0.1.0',
     entrypoints: [
       ['mlx-say', 'index.d.ts']
     ],
@@ -118,7 +119,7 @@ const WORKSPACES = [
   {
     dir: 'seo/metal-tts',
     name: 'metal-tts',
-    version: '0.0.0-draft.1',
+    version: '0.1.0',
     entrypoints: [
       ['metal-tts', 'index.d.ts']
     ],

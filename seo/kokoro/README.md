@@ -8,9 +8,11 @@
 [![version](https://img.shields.io/npm/v/mlx-kokoro.svg?style=flat-square&colorB=007EC6)](https://www.npmjs.com/package/mlx-kokoro)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square&colorB=007EC6)](https://spdx.org/licenses/MIT)
 
-`Kokoro-82M` neural text-to-speech facade and `npx mlx-kokoro` CLI over **`mlx-tts`** for Apple Silicon Node.js (`>= 24.0.0`).
+`Kokoro-82M` (`24 kHz` StyleTTS2 + ISTFTNet) neural text-to-speech facade and `npx mlx-kokoro` CLI over **`mlx-tts`** for Apple Silicon Node.js (`>= 24.0.0`).
 
-> **Status**: Phase 2 (`0.0.0-draft.1`) workspace scaffold.
+```bash
+npx mlx-kokoro -v af_heart -o greeting.wav "Hello from Kokoro-82M on Apple Silicon!"
+```
 
 ## License
 

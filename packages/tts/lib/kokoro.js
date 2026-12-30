@@ -62,7 +62,6 @@ import {
   WeightNormConv1d,
   WeightNormConvTranspose1d
 } from './layers.js'
-import { phonemize, splitTextIntoChunks } from './phonemize.js'
 import { KokoroTokenizer } from './tokenizer.js'
 
 export const DEFAULT_KOKORO_MODEL = 'mlx-community/Kokoro-82M-bf16'
@@ -1509,83 +1508,10 @@ export async function loadKokoro (modelPathOrId = DEFAULT_KOKORO_MODEL, options 
   return model
 }
 
-export async function synthesizeKokoro (text, options = {}) {
-  assertSafeString(text, 'synthesizeKokoro', 'text')
-  const opts = ensurePlainOptions(options, 'synthesizeKokoro')
-  const speed = opts.speed === undefined
-    ? 1.0
-    : assertPositiveFinite(opts.speed, 'synthesizeKokoro', 'speed')
-  const voice = opts.voice === undefined ? DEFAULT_KOKORO_VOICE : opts.voice
-  const seed = opts.seed === undefined ? 0 : opts.seed
-
-  const chunks = splitTextIntoChunks(text, {
-    maxPhonemes: opts.maxPhonemes ?? 450,
-    phonemes: opts.phonemes === true,
-    lexicon: opts.lexicon ?? null
-  })
-
-  const ownsModel = opts.modelInstance === undefined || opts.modelInstance === null
-  const model = ownsModel
-    ? await loadKokoro(opts.model ?? DEFAULT_KOKORO_MODEL, {
-      revision: opts.revision,
-      cacheDir: opts.cacheDir,
-      dtype: opts.dtype
-    })
-    : opts.modelInstance
-
-  if (!(model instanceof KokoroModel)) {
-    throw new MLXError(
-      ERR_CODES.INVALID_ARG,
-      'synthesizeKokoro() modelInstance must be a KokoroModel instance'
-    )
-  }
-
-  try {
-    const pcmChunks = []
-    const chunkMeta = []
-    let totalSamples = 0
-
-    for (let i = 0; i < chunks.length; i++) {
-      const { text: chunkText, phonemes: chunkIpa } = chunks[i]
-      const audio = await model.synthesizePhonemes(chunkIpa, { voice, speed, seed: seed + i })
-      pcmChunks.push(audio)
-      totalSamples += audio.length
-      chunkMeta.push({
-        index: i,
-        text: chunkText,
-        phonemes: chunkIpa,
-        samples: audio.length,
-        duration: audio.length / model.sampleRate
-      })
-    }
-
-    const merged = new Float32Array(totalSamples)
-    let offset = 0
-    for (let i = 0; i < pcmChunks.length; i++) {
-      merged.set(pcmChunks[i], offset)
-      offset += pcmChunks[i].length
-    }
-
-    const fullPhonemes = chunks.length > 0
-      ? chunks.map(c => c.phonemes).join(' ')
-      : phonemize(text, { phonemes: opts.phonemes === true, lexicon: opts.lexicon ?? null })
-
-    return {
-      audio: merged,
-      samples: merged,
-      sampleRate: model.sampleRate,
-      duration: merged.length / model.sampleRate,
-      phonemes: fullPhonemes,
-      voice: typeof voice === 'string' ? voice : 'custom',
-      chunks: chunkMeta
-    }
-  } finally {
-    if (ownsModel) {
-      model.dispose()
-    }
-  }
-}
-
-export async function synthesize (text, options = {}) {
-  return synthesizeKokoro(text, options)
-}
+export {
+  TtsPipeline,
+  loadTtsModel,
+  synthesizeStream,
+  synthesizeKokoro,
+  synthesize
+} from './synthesize.js'

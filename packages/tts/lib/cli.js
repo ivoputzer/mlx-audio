@@ -1,21 +1,37 @@
 import { parseArgs } from 'node:util'
 import { DEFAULT_KOKORO_MODEL, DEFAULT_KOKORO_VOICE } from './kokoro.js'
+import { synthesize } from './synthesize.js'
 
-const VERSION = '0.0.0-draft.1'
+const VERSION = '0.1.0'
 
 function buildHelpText (binName, defaultModel) {
-  return `Usage: ${binName} "<text>" [options]
+  return `Usage: ${binName} [options] "<text>"
+       echo "<text>" | ${binName} [options]
 
 Apple Silicon Metal neural text-to-speech CLI (${binName} v${VERSION})
 
 Options:
   -m, --model <repo-or-path>  TTS model ID or local path (default: ${defaultModel})
-      --voice <voice>         Voice preset name (default: ${DEFAULT_KOKORO_VOICE})
-  -o, --output <file>         Write synthesized WAV to file
+  -v, --voice <voice>         Voice preset name (default: ${DEFAULT_KOKORO_VOICE})
+  -s, --speed <multiplier>    Speech speed multiplier > 0 (default: 1.0)
+  -o, --output <file.wav>     Write synthesized 24 kHz WAV file
+      --phonemes              Treat input text as raw Kokoro IPA phonemes
       --play                  Play synthesized audio via macOS afplay
-  -v, --version               Print version and exit
+      --no-play               Disable default macOS afplay audio playback
+  -V, --version               Print version and exit
   -h, --help                  Show this help message and exit
 `
+}
+
+async function readStdinText (stdinSource) {
+  if (typeof stdinSource === 'string') {
+    return stdinSource
+  }
+  const chunks = []
+  for await (const chunk of stdinSource) {
+    chunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+  }
+  return chunks.join('')
 }
 
 export async function runTtsCli (argv = process.argv.slice(2), io = {}, config = {}) {
@@ -29,14 +45,17 @@ export async function runTtsCli (argv = process.argv.slice(2), io = {}, config =
     parsed = parseArgs({
       args: argv,
       allowPositionals: true,
+      allowNegative: true,
       strict: true,
       options: {
         model: { type: 'string', short: 'm' },
-        voice: { type: 'string' },
+        voice: { type: 'string', short: 'v' },
+        speed: { type: 'string', short: 's' },
         output: { type: 'string', short: 'o' },
-        play: { type: 'boolean', default: false },
+        phonemes: { type: 'boolean', default: false },
+        play: { type: 'boolean' },
         help: { type: 'boolean', short: 'h', default: false },
-        version: { type: 'boolean', short: 'v', default: false }
+        version: { type: 'boolean', short: 'V', default: false }
       }
     })
   } catch (err) {
@@ -44,7 +63,7 @@ export async function runTtsCli (argv = process.argv.slice(2), io = {}, config =
     return 1
   }
 
-  const { values } = parsed
+  const { values, positionals } = parsed
 
   if (values.help) {
     stdout(buildHelpText(binName, defaultModel))
@@ -56,6 +75,58 @@ export async function runTtsCli (argv = process.argv.slice(2), io = {}, config =
     return 0
   }
 
-  stderr(`${binName}: Kokoro-82M neural synthesis lands in v0.1.0 (Phase 2)\n`)
-  return 1
+  let speed = 1.0
+  if (values.speed !== undefined) {
+    speed = Number(values.speed)
+    if (!Number.isFinite(speed) || speed <= 0) {
+      stderr(`${binName}: --speed must be a finite number > 0, received "${values.speed}"\n`)
+      return 1
+    }
+  }
+
+  let inputText = ''
+  if (positionals.length > 0) {
+    inputText = positionals.join(' ')
+  } else {
+    const stdinSource = io.stdin !== undefined
+      ? io.stdin
+      : (process.stdin.isTTY ? null : process.stdin)
+    if (stdinSource !== null) {
+      inputText = await readStdinText(stdinSource)
+    }
+  }
+
+  if (inputText.trim().length === 0) {
+    stderr(`${binName}: missing input text (pass "<text>" or pipe stdin)\n\n${buildHelpText(binName, defaultModel)}`)
+    return 1
+  }
+
+  const outputPath = values.output ?? null
+  const shouldPlay = values.play !== undefined ? values.play : (outputPath === null)
+
+  try {
+    const synthOpts = {
+      model: values.model ?? defaultModel,
+      modelInstance: config.modelInstance ?? null,
+      voice: values.voice ?? DEFAULT_KOKORO_VOICE,
+      speed,
+      phonemes: values.phonemes,
+      outputPath,
+      play: shouldPlay
+    }
+    if (io.playAudio !== undefined) {
+      synthOpts.playAudioImpl = io.playAudio
+    }
+
+    const res = await synthesize(inputText, synthOpts)
+    if (outputPath !== null) {
+      stdout(`${outputPath} (${res.duration.toFixed(2)}s @ ${res.sampleRate} Hz, voice=${res.voice})\n`)
+    } else if (!shouldPlay) {
+      stdout(`Synthesized ${res.duration.toFixed(2)}s @ ${res.sampleRate} Hz (voice=${res.voice})\n`)
+    }
+    return 0
+  } catch (err) {
+    stderr(`${binName}: ${err.message}\n`)
+    return 1
+  }
 }

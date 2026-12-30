@@ -59,7 +59,7 @@ describe('TTS Facades, CLI Contract & Phase 3 mlx-voice Scaffold', () => {
   })
 
   it('exposes matching barrel and subpath exports and validates Kokoro contract inputs', async () => {
-    assert.equal(ttsVersion, '0.0.0-draft.1')
+    assert.equal(ttsVersion, '0.1.0')
     assert.equal(DEFAULT_KOKORO_MODEL, 'mlx-community/Kokoro-82M-bf16')
     assert.equal(DEFAULT_KOKORO_VOICE, 'af_heart')
     assert.equal(KOKORO_SAMPLE_RATE, 24000)
@@ -70,13 +70,13 @@ describe('TTS Facades, CLI Contract & Phase 3 mlx-voice Scaffold', () => {
     assert.equal(ttsCliSubpath.runTtsCli, runTtsCli)
 
     // Facade workspace re-export parity
-    assert.equal(mlxKokoro.version, '0.0.0-draft.1')
+    assert.equal(mlxKokoro.version, '0.1.0')
     assert.equal(mlxKokoro.KokoroModel, KokoroModel)
     assert.equal(mlxKokoro.synthesizeKokoro, synthesizeKokoro)
     assert.equal(mlxKokoro.loadKokoro, loadKokoro)
-    assert.equal(mlxSay.version, '0.0.0-draft.1')
+    assert.equal(mlxSay.version, '0.1.0')
     assert.equal(mlxSay.synthesize, synthesize)
-    assert.equal(metalTts.version, '0.0.0-draft.1')
+    assert.equal(metalTts.version, '0.1.0')
     assert.equal(metalTts.synthesize, synthesize)
 
     // Input validation guards
@@ -98,15 +98,15 @@ describe('TTS Facades, CLI Contract & Phase 3 mlx-voice Scaffold', () => {
     assert.ok(helpCap.getOut().includes('Usage: mlx-kokoro'))
 
     const verCap = createCaptureIo()
-    assert.equal(await runTtsCli(['-v'], verCap.io), 0)
-    assert.equal(verCap.getOut(), 'mlx-tts v0.0.0-draft.1\n')
+    assert.equal(await runTtsCli(['-V'], verCap.io), 0)
+    assert.equal(verCap.getOut(), 'mlx-tts v0.1.0\n')
 
     const badCap = createCaptureIo()
     assert.equal(await runTtsCli(['--invalid-flag'], badCap.io), 1)
     assert.ok(badCap.getErr().includes('Unknown option'))
 
     const runCap = createCaptureIo()
-    assert.equal(await runTtsCli(['Hello world', '--voice', 'af_heart', '--play'], runCap.io), 1)
+    assert.equal(await runTtsCli(['Hello world', '--voice', 'af_heart', '--no-play', '-m', '/nonexistent/kokoro-path'], runCap.io), 1)
 
     // Default process.stdout / process.stderr callbacks
     const origStdout = process.stdout.write
@@ -117,8 +117,8 @@ describe('TTS Facades, CLI Contract & Phase 3 mlx-voice Scaffold', () => {
     process.stderr.write = chunk => { errBuf += String(chunk); return true }
     try {
       assert.equal(await runTtsCli(['--version']), 0)
-      assert.ok(stdBuf.includes('v0.0.0-draft.1'))
-      assert.equal(await runTtsCli(['Hello']), 1)
+      assert.ok(stdBuf.includes('v0.1.0'))
+      assert.equal(await runTtsCli(['Hello', '--no-play', '-m', '/nonexistent/kokoro-path']), 1)
       assert.ok(errBuf.length > 0)
     } finally {
       process.stdout.write = origStdout
