@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util'
 import { DEFAULT_KOKORO_MODEL, DEFAULT_KOKORO_VOICE } from 'mlx-tts'
 import { DEFAULT_VOICE_STT_MODEL } from './session.js'
 
-const VERSION = '0.0.0-draft.0'
+const VERSION = '0.0.0-draft.1'
 
 function buildHelpText (binName) {
   return `Usage: ${binName} [options]

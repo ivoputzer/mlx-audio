@@ -59,7 +59,7 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', (
   })
 
   it('exposes matching barrel and subpath exports and validates Kokoro contract inputs', async () => {
-    assert.equal(ttsVersion, '0.0.0-draft.0')
+    assert.equal(ttsVersion, '0.0.0-draft.1')
     assert.equal(DEFAULT_KOKORO_MODEL, 'mlx-community/Kokoro-82M-bf16')
     assert.equal(DEFAULT_KOKORO_VOICE, 'af_heart')
     assert.equal(KOKORO_SAMPLE_RATE, 24000)
@@ -69,12 +69,12 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', (
     assert.equal(ttsCliSubpath.runTtsCli, runTtsCli)
 
     // Facade workspace re-export parity
-    assert.equal(mlxKokoro.version, '0.0.0-draft.0')
+    assert.equal(mlxKokoro.version, '0.0.0-draft.1')
     assert.equal(mlxKokoro.synthesizeKokoro, synthesizeKokoro)
     assert.equal(mlxKokoro.loadKokoro, loadKokoro)
-    assert.equal(mlxSay.version, '0.0.0-draft.0')
+    assert.equal(mlxSay.version, '0.0.0-draft.1')
     assert.equal(mlxSay.synthesize, synthesize)
-    assert.equal(metalTts.version, '0.0.0-draft.0')
+    assert.equal(metalTts.version, '0.0.0-draft.1')
     assert.equal(metalTts.synthesize, synthesize)
 
     // Input validation guards
@@ -108,7 +108,7 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', (
 
     const verCap = createCaptureIo()
     assert.equal(await runTtsCli(['-v'], verCap.io), 0)
-    assert.equal(verCap.getOut(), 'mlx-tts v0.0.0-draft.0\n')
+    assert.equal(verCap.getOut(), 'mlx-tts v0.0.0-draft.1\n')
 
     const badCap = createCaptureIo()
     assert.equal(await runTtsCli(['--invalid-flag'], badCap.io), 1)
@@ -127,7 +127,7 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', (
     process.stderr.write = chunk => { errBuf += String(chunk); return true }
     try {
       assert.equal(await runTtsCli(['--version']), 0)
-      assert.ok(stdBuf.includes('v0.0.0-draft.0'))
+      assert.ok(stdBuf.includes('v0.0.0-draft.1'))
       assert.equal(await runTtsCli(['Hello']), 1)
       assert.ok(errBuf.includes('Phase 2'))
     } finally {
@@ -137,7 +137,7 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', (
   })
 
   it('wires mlx-voice createVoiceSession with VADStream readiness, Symbol.dispose, and runVoiceCli', async () => {
-    assert.equal(voiceVersion, '0.0.0-draft.0')
+    assert.equal(voiceVersion, '0.0.0-draft.1')
     assert.equal(DEFAULT_VOICE_STT_MODEL, 'mlx-community/whisper-large-v3-turbo')
     assert.equal(voiceCliSubpath.runVoiceCli, runVoiceCli)
 
@@ -192,7 +192,7 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', (
 
     const verCap = createCaptureIo()
     assert.equal(await runVoiceCli(['-v'], verCap.io, { binName: 'mlx-voice' }), 0)
-    assert.equal(verCap.getOut(), 'mlx-voice v0.0.0-draft.0\n')
+    assert.equal(verCap.getOut(), 'mlx-voice v0.0.0-draft.1\n')
 
     const badCap = createCaptureIo()
     assert.equal(await runVoiceCli(['--unknown'], badCap.io), 1)
@@ -210,7 +210,7 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', (
     process.stderr.write = chunk => { errBuf += String(chunk); return true }
     try {
       assert.equal(await runVoiceCli(['--version']), 0)
-      assert.ok(stdBuf.includes('v0.0.0-draft.0'))
+      assert.ok(stdBuf.includes('v0.0.0-draft.1'))
       assert.equal(await runVoiceCli([]), 1)
       assert.ok(errBuf.includes('Phase 3'))
     } finally {

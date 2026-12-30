@@ -1,3 +1,3 @@
-export const version = '0.0.0-draft.0'
+export const version = '0.0.0-draft.1'
 
 export * from 'mlx-tts/kokoro'

@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util'
 import { DEFAULT_KOKORO_MODEL, DEFAULT_KOKORO_VOICE } from './kokoro.js'
 
-const VERSION = '0.0.0-draft.0'
+const VERSION = '0.0.0-draft.1'
 
 function buildHelpText (binName, defaultModel) {
   return `Usage: ${binName} "<text>" [options]

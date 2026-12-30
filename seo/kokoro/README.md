@@ -10,7 +10,7 @@
 
 `Kokoro-82M` neural text-to-speech facade and `npx mlx-kokoro` CLI over **`mlx-tts`** for Apple Silicon Node.js (`>= 24.0.0`).
 
-> **Status**: Phase 2 (`0.0.0-draft.0`) workspace scaffold.
+> **Status**: Phase 2 (`0.0.0-draft.1`) workspace scaffold.
 
 ## License
 

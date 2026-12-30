@@ -10,7 +10,7 @@
 
 Hardware-branded Apple Metal neural text-to-speech alias and `npx metal-tts` CLI over **`mlx-tts`**.
 
-> **Status**: Phase 2 (`0.0.0-draft.0`) workspace scaffold.
+> **Status**: Phase 2 (`0.0.0-draft.1`) workspace scaffold.
 
 ## License
 

@@ -10,7 +10,7 @@
 
 Apple Silicon duplex voice session orchestrator combining **`mlx-vad`** (`VADStream`), **`mlx-stt`** (`Whisper`), **`mlx-tts`** (`Kokoro-82M`), and **`mlx-audio`** DSP/playback.
 
-> **Status**: Phase 3 (`0.0.0-draft.0`) workspace scaffold.
+> **Status**: Phase 3 (`0.0.0-draft.1`) workspace scaffold.
 
 ## Subpath Exports
 

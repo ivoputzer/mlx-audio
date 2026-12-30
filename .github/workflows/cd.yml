@@ -80,42 +80,57 @@ jobs:
             "seo/metal-tts"
           )
 
+          TARBALLS=()
+          STABLE_VERSION=""
+
           for dir in "${WORKSPACES[@]}"; do
             NAME=$(jq -r .name "$dir/package.json")
-            VERSION=$(jq -r .version "$dir/package.json")
+            VER=$(jq -r .version "$dir/package.json")
 
-            if [[ "$VERSION" == *-* ]] || [ "$VERSION" = "0.0.0" ]; then
-              echo "Skipping $NAME@$VERSION ($dir): draft or prerelease version."
+            if [[ "$VER" == "0.0.0" ]]; then
+              echo "Skipping $NAME@$VER ($dir): placeholder 0.0.0 version."
               continue
             fi
 
-            PUBLISHED=$(npm view "${NAME}@${VERSION}" version 2>/dev/null || true)
-            if [ "$PUBLISHED" = "$VERSION" ]; then
-              echo "$NAME@$VERSION ($dir) is already published on npm. Skipping."
-              continue
+            if ! npm view "${NAME}@${VER}" version >/dev/null 2>&1; then
+              if [[ "$VER" == *-* ]]; then
+                echo "Publishing draft $NAME@$VER from workspace $dir (--tag draft)..."
+                npm publish --workspace="$dir" --tag draft --provenance --access public
+              else
+                echo "Publishing stable $NAME@$VER from workspace $dir..."
+                npm publish --workspace="$dir" --provenance --access public
+                STABLE_VERSION="$VER"
+              fi
+
+              PACKED_TGZ=$(npm pack --workspace="$dir" | tail -n 1)
+              TARBALLS+=("$PACKED_TGZ")
+
+              for attempt in 1 2 3 4 5 6; do
+                if npm view "${NAME}@${VER}" version >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 2
+              done
+            else
+              echo "$NAME@$VER ($dir) is already published on npm. Skipping."
             fi
+          done
 
-            echo "Publishing $NAME@$VERSION from workspace $dir..."
-            npm publish --workspace="$dir" --provenance --access public
-
-            TAG="${NAME}-v${VERSION}"
+          if [[ -n "$STABLE_VERSION" ]] && [[ ${#TARBALLS[@]} -gt 0 ]]; then
+            TAG="v${STABLE_VERSION}"
             if ! gh release view "$TAG" >/dev/null 2>&1; then
-              TARBALL=$(npm pack --workspace="$dir" | tail -n 1)
-              gh release create "$TAG" "$TARBALL" \
-                --title "${NAME}@${VERSION}" \
+              gh release create "$TAG" "${TARBALLS[@]}" \
+                --title "$TAG" \
                 --latest \
                 --generate-notes \
                 --target "$TARGET_SHA"
-              rm -f "$TARBALL"
             else
-              echo "GitHub release $TAG already exists. Skipping."
+              gh release upload "$TAG" "${TARBALLS[@]}" --clobber
             fi
+          elif [[ ${#TARBALLS[@]} -gt 0 ]]; then
+            echo "Only draft/prerelease packages were published; skipping --latest GitHub Release."
+          fi
 
-            for attempt in 1 2 3 4 5 6; do
-              CHECK=$(npm view "${NAME}@${VERSION}" version 2>/dev/null || true)
-              if [ "$CHECK" = "$VERSION" ]; then
-                break
-              fi
-              sleep 2
-            done
-          done
+          if [[ ${#TARBALLS[@]} -gt 0 ]]; then
+            rm -f "${TARBALLS[@]}"
+          fi

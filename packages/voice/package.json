@@ -1,6 +1,6 @@
 {
   "name": "mlx-voice",
-  "version": "0.0.0-draft.0",
+  "version": "0.0.0-draft.1",
   "description": "Apple Silicon full-duplex voice activity, Whisper speech-to-text, and Kokoro neural text-to-speech pipeline and CLI for Node.js.",
   "license": "MIT",
   "author": "Ivo von Putzer Reibegg",
@@ -62,6 +62,6 @@
     "mlx-audio": "^0.1.0",
     "mlx-vad": "^0.1.0",
     "mlx-stt": "^0.1.0",
-    "mlx-tts": "0.0.0-draft.0"
+    "mlx-tts": "0.0.0-draft.1"
   }
 }

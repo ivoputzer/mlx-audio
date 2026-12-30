@@ -47,7 +47,7 @@ const WORKSPACES = [
   {
     dir: 'packages/tts',
     name: 'mlx-tts',
-    version: '0.0.0-draft.0',
+    version: '0.0.0-draft.1',
     entrypoints: [
       ['mlx-tts', 'index.d.ts'],
       ['mlx-tts/kokoro', 'lib/kokoro.d.ts'],
@@ -59,7 +59,7 @@ const WORKSPACES = [
   {
     dir: 'packages/voice',
     name: 'mlx-voice',
-    version: '0.0.0-draft.0',
+    version: '0.0.0-draft.1',
     entrypoints: [
       ['mlx-voice', 'index.d.ts'],
       ['mlx-voice/cli', 'lib/cli.d.ts']
@@ -97,7 +97,7 @@ const WORKSPACES = [
   {
     dir: 'seo/kokoro',
     name: 'mlx-kokoro',
-    version: '0.0.0-draft.0',
+    version: '0.0.0-draft.1',
     entrypoints: [
       ['mlx-kokoro', 'index.d.ts']
     ],
@@ -106,7 +106,7 @@ const WORKSPACES = [
   {
     dir: 'seo/say',
     name: 'mlx-say',
-    version: '0.0.0-draft.0',
+    version: '0.0.0-draft.1',
     entrypoints: [
       ['mlx-say', 'index.d.ts']
     ],
@@ -115,7 +115,7 @@ const WORKSPACES = [
   {
     dir: 'seo/metal-tts',
     name: 'metal-tts',
-    version: '0.0.0-draft.0',
+    version: '0.0.0-draft.1',
     entrypoints: [
       ['metal-tts', 'index.d.ts']
     ],
@@ -233,7 +233,8 @@ describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Par
       assert.ok(idx > lastIdx, `Expected "${dir}" in topological order inside .github/workflows/cd.yml`)
       lastIdx = idx
     }
-    assert.ok(cdYml.includes('[[ "$VERSION" == *-* ]]'), 'cd.yml must skip prerelease/draft versions')
+    assert.ok(cdYml.includes('[[ "$VER" == "0.0.0" ]]'), 'cd.yml must skip placeholder 0.0.0 versions')
+    assert.ok(cdYml.includes('--tag draft --provenance --access public'), 'cd.yml must publish prerelease drafts under --tag draft')
   })
 
   it('executes all 9 CLI bin wrappers (--version and invalid flag non-zero exit)', () => {

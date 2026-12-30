@@ -10,7 +10,7 @@
 
 Apple Silicon neural text-to-speech (`Kokoro-82M` StyleTTS2 + ISTFTNet harmonic vocoder at `24 kHz`) and `mlx-tts` CLI for Node.js (`>= 24.0.0`), built on **`mlx-core`**, **`mlx-nn`**, and **`mlx-audio`**.
 
-> **Status**: Phase 2 (`0.0.0-draft.0`) workspace scaffold. Full `Kokoro-82M` inference lands alongside `mlx-nn@0.2.0` (`WeightNorm`, `AdaIN1d`, `BiLSTM`).
+> **Status**: Phase 2 (`0.0.0-draft.1`) workspace scaffold. Full `Kokoro-82M` inference lands alongside `mlx-nn@0.2.0` (`WeightNorm`, `AdaIN1d`, `BiLSTM`).
 
 ## Subpath Exports
 

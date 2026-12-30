@@ -10,7 +10,7 @@
 
 Drop-in neural macOS `/usr/bin/say` replacement (`npx mlx-say`) and TTS facade over **`mlx-tts`** for Apple Silicon Node.js (`>= 24.0.0`).
 
-> **Status**: Phase 2 (`0.0.0-draft.0`) workspace scaffold.
+> **Status**: Phase 2 (`0.0.0-draft.1`) workspace scaffold.
 
 ## License
 
