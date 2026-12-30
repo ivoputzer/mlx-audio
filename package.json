@@ -1,0 +1,43 @@
+{
+  "name": "mlx-audio-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Apple Silicon speech-to-text, voice activity detection, and Metal GPU audio DSP monorepo for Node.js, built on mlx-core and mlx-nn.",
+  "license": "MIT",
+  "author": "Ivo von Putzer Reibegg",
+  "type": "module",
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ivoputzer/mlx-audio.git"
+  },
+  "homepage": "https://github.com/ivoputzer/mlx-audio#readme",
+  "bugs": {
+    "url": "https://github.com/ivoputzer/mlx-audio/issues"
+  },
+  "workspaces": [
+    "packages/*",
+    "seo/*"
+  ],
+  "scripts": {
+    "lint": "eslint .",
+    "test": "node --test --experimental-test-coverage --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=100 --test-coverage-include=\"packages/*/index.js\" --test-coverage-include=\"packages/*/lib/**/*.js\" --test-coverage-include=\"seo/*/index.js\" --test-coverage-include=\"seo/*/lib/**/*.js\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info \"test/unit/**/*.test.js\"",
+    "test:examples": "node --test test/examples/examples-smoke.test.js",
+    "fuzz": "yieldx test/fuzz -m \"\\.fuzz\\.js$\"",
+    "test:parity": "node --test test/parity/differential.test.js",
+    "pack:check": "npm pack --dry-run --workspaces"
+  },
+  "devDependencies": {
+    "eslint": "^9.39.4",
+    "neostandard": "^0.13.0",
+    "yieldx": "^0.0.0-draft.2"
+  }
+}

@@ -1,0 +1,73 @@
+# `mlx-audio`
+[![cd](https://img.shields.io/github/actions/workflow/status/ivoputzer/mlx-audio/cd.yml?style=flat-square&label=cd)](https://github.com/ivoputzer/mlx-audio/actions/workflows/cd.yml)
+[![dependencies](https://img.shields.io/badge/dependencies-zero%20external-blue.svg?style=flat-square&colorB=44CC11)](package.json)
+[![linter](https://img.shields.io/badge/style-neostandard-brightgreen.svg?style=flat-square)](https://github.com/neostandard/neostandard)
+[![coverage](https://img.shields.io/coverallsCoverage/github/ivoputzer/mlx-audio?branch=main&style=flat-square)](https://coveralls.io/github/ivoputzer/mlx-audio?branch=main)
+[![platform](https://img.shields.io/badge/platform-darwin--arm64-blue.svg?style=flat-square)](https://github.com/ml-explore/mlx)
+[![node](https://img.shields.io/badge/node-24%2B-blue.svg?style=flat-square)](https://nodejs.org/docs/latest-v24.x/api)
+[![version](https://img.shields.io/npm/v/mlx-audio.svg?style=flat-square&colorB=007EC6)](https://www.npmjs.com/package/mlx-audio)
+[![license](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square&colorB=007EC6)](https://spdx.org/licenses/MIT)
+
+Pure-JavaScript Apple Silicon audio DSP, voice activity detection, and Whisper speech-to-text monorepo for Node.js (`>= 24.0.0`), powered by **`mlx-core`** and **`mlx-nn`** on Metal Unified Memory.
+
+* **Zero External Runtime Dependencies**: Pure ES2026 `.js` + hand-authored `.d.ts` declarations across every package — zero C/C++ addons, zero `ffmpeg` install requirement, zero build steps.
+* **Apple Silicon Metal Accelerated**: Slaney log-Mel spectrograms (`80` & `128` bins), spectral voice activity detection, and Whisper (`tiny` through `large-v3-turbo`, FP16 / 8-bit / 4-bit quantized) execute directly on Apple Silicon GPU via `mlx-core` and `mlx-nn`.
+* **Deterministic Unified Memory (`0 B` Leak)**: Explicit `tidy()` / `asyncTidy()` graph scoping and `using` (`[Symbol.dispose]()`) model lifecycles across every encoder, cross-attention cache, and decoder step.
+* **100.00% Test Coverage**: Every workspace maintains `100.00%` line, branch, and function coverage alongside seeded `yieldx` fuzzers and Python `mlx` differential parity checks.
+
+## Packages
+
+| Package | Path | Description |
+| :--- | :--- | :--- |
+| [`mlx-audio`](./packages/audio) | `packages/audio` | Zero-dep RIFF/WAVE PCM & float codec, windowed-sinc resampler, macOS `afconvert`/`afplay` media I/O, and Metal log-Mel filterbanks (`80` & `128` bins). |
+| [`mlx-vad`](./packages/vad) | `packages/vad` | Sub-millisecond Metal spectral + RMS energy voice activity detector, 30 s Whisper valley chunker, and streaming `VADStream`. |
+| [`mlx-stt`](./packages/stt) | `packages/stt` | Apple Silicon Whisper speech-to-text engine (FP16 / 8-bit / 4-bit, byte-BPE tokenizer, language detection, temperature fallback, SRT/VTT/JSON) & `mlx-stt` CLI. |
+| [`mlx-whisper`](./seo/whisper) | `seo/whisper` | Whisper-focused facade & `npx mlx-whisper` CLI over `mlx-stt`. |
+| [`mlx-transcribe`](./seo/transcribe) | `seo/transcribe` | Ergonomic transcription facade & `npx mlx-transcribe` CLI over `mlx-stt`. |
+| [`metal-stt`](./seo/metal-stt) | `seo/metal-stt` | Hardware-branded Apple Metal STT alias & `npx metal-stt` CLI over `mlx-stt`. |
+
+## Quick Start
+
+```bash
+npm install mlx-core mlx-nn mlx-stt
+```
+
+```js
+import { transcribe, loadWhisper } from 'mlx-stt'
+
+// High-level one-shot transcription (auto-disposes temporary model handles)
+const result = await transcribe('./interview.m4a', {
+  model: 'mlx-community/whisper-large-v3-turbo',
+  vad: true,
+  timestamps: true
+})
+console.log(result.language, result.text)
+
+// Reusable model lifecycle with Node.js `using` (Symbol.dispose)
+using whisper = await loadWhisper('mlx-community/whisper-tiny-mlx-4bit')
+const srt = await transcribe('./clip.wav', { modelInstance: whisper, format: 'srt' })
+console.log(srt)
+```
+
+### CLI Usage
+
+```bash
+npx mlx-stt recording.m4a --model mlx-community/whisper-large-v3-turbo --format srt -o recording.srt
+npx mlx-whisper lecture.wav --language en --format vtt -o lecture.vtt
+npx metal-stt memo.caf --no-vad
+```
+
+## Verification
+
+```bash
+npm run lint          # neostandard ES2026 lint check
+npm test              # 100.00% line, branch & function coverage gate across all workspaces
+npm run test:examples # end-to-end audio DSP, VAD & 4-bit Whisper examples (0 B leak)
+npm run fuzz          # seeded yieldx codec, DSP, BPE & VAD fuzz suite (0 B leak)
+npm run test:parity   # differential numerical parity vs Python mlx & NumPy
+npm run pack:check    # tarball payload audit across all 6 workspaces
+```
+
+## License
+
+[MIT](./LICENSE)
