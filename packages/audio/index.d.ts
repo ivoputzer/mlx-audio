@@ -12,3 +12,28 @@ export type {
   DecodedWav,
   EncodeWavOptions
 } from './lib/wav.js'
+
+export {
+  toMono,
+  padOrTrim,
+  rmsDb,
+  peakNormalize,
+  resample
+} from './lib/dsp.js'
+
+export type {
+  PeakNormalizeOptions,
+  ResampleOptions
+} from './lib/dsp.js'
+
+export {
+  loadAudio,
+  playAudio
+} from './lib/macos.js'
+
+export type {
+  ExecFileImpl,
+  SpawnImpl,
+  LoadAudioOptions,
+  PlayAudioOptions
+} from './lib/macos.js'

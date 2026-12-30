@@ -6,3 +6,16 @@ export {
   encodeWav,
   saveWav
 } from './lib/wav.js'
+
+export {
+  toMono,
+  padOrTrim,
+  rmsDb,
+  peakNormalize,
+  resample
+} from './lib/dsp.js'
+
+export {
+  loadAudio,
+  playAudio
+} from './lib/macos.js'

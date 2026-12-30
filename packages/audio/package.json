@@ -33,6 +33,14 @@
     "./wav": {
       "types": "./lib/wav.d.ts",
       "default": "./lib/wav.js"
+    },
+    "./dsp": {
+      "types": "./lib/dsp.d.ts",
+      "default": "./lib/dsp.js"
+    },
+    "./macos": {
+      "types": "./lib/macos.d.ts",
+      "default": "./lib/macos.js"
     }
   },
   "files": [
