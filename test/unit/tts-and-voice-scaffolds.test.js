@@ -14,6 +14,9 @@ import {
 } from 'mlx-tts'
 import * as kokoroSubpath from 'mlx-tts/kokoro'
 import * as ttsCliSubpath from 'mlx-tts/cli'
+import * as mlxKokoro from 'mlx-kokoro'
+import * as mlxSay from 'mlx-say'
+import * as metalTts from 'metal-tts'
 
 function createCaptureIo () {
   let out = ''
@@ -38,6 +41,15 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts)', () => {
     assert.equal(kokoroSubpath.synthesizeKokoro, synthesizeKokoro)
     assert.equal(kokoroSubpath.loadKokoro, loadKokoro)
     assert.equal(ttsCliSubpath.runTtsCli, runTtsCli)
+
+    // Facade workspace re-export parity
+    assert.equal(mlxKokoro.version, '0.0.0-draft.0')
+    assert.equal(mlxKokoro.synthesizeKokoro, synthesizeKokoro)
+    assert.equal(mlxKokoro.loadKokoro, loadKokoro)
+    assert.equal(mlxSay.version, '0.0.0-draft.0')
+    assert.equal(mlxSay.synthesize, synthesize)
+    assert.equal(metalTts.version, '0.0.0-draft.0')
+    assert.equal(metalTts.synthesize, synthesize)
 
     // Input validation guards
     await assert.rejects(() => loadKokoro(''), MLXError)
