@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict'
+import { fuzz, test } from 'yieldx'
+import {
+  MLXError,
+  array,
+  clearCache,
+  evalSync,
+  isfinite,
+  memorySnapshot,
+  min,
+  tidy
+} from 'mlx-core'
+import {
+  clearMelFilterCache,
+  decodeWav,
+  encodeWav,
+  logMelSpectrogram,
+  padOrTrim,
+  peakNormalize,
+  resample,
+  toMono
+} from 'mlx-audio'
+import { VADStream, detectSpeechSegments } from 'mlx-vad'
+import {
+  WhisperTokenizer,
+  formatSrt,
+  formatTimestamp,
+  formatVtt
+} from 'mlx-stt'
+
+function createMulberry32 (seed) {
+  let t = seed >>> 0
+  return () => {
+    t = (t + 0x6D2B79F5) >>> 0
+    let x = Math.imul(t ^ (t >>> 15), 1 | t)
+    x ^= x + Math.imul(x ^ (x >>> 7), 61 | x)
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function pick (rng, items) {
+  return items[Math.floor(rng() * items.length)]
+}
+
+function randInt (rng, low, highInclusive) {
+  return low + Math.floor(rng() * (highInclusive - low + 1))
+}
+
+const UNICODE_POOL = [
+  'a', 'Z', '0', ' ', '\n', 'é', 'ü', 'ß', 'Ω', 'Ж',
+  '語', '音', '認', '識', '€', '—', '🎙️', '🚀', '🧪', '🍎'
+]
+
+const ITERATIONS = Math.max(8, Math.min(500, Number(process.env.FUZZ_ITERATIONS ?? 32)))
+const SEEDS = Array.from({ length: ITERATIONS }, (_, idx) => 202601 + idx * 97)
+
+export default async function * () {
+  tidy(() => evalSync(array([1.0])))
+  clearMelFilterCache()
+  clearCache()
+  const suiteStartActive = memorySnapshot().active
+  const sharedTokenizer = WhisperTokenizer.fromPretrained(null, { n_vocab: 51866 })
+
+  yield * fuzz(
+    SEEDS,
+    seed => `seeded WAV, sinc resample, Metal log-Mel, VADStream, byte-BPE & SRT/VTT fuzz [seed=${seed}]`,
+    async seed => {
+      clearCache()
+      const iterBase = memorySnapshot().active
+      const rng = createMulberry32(seed)
+
+      // 1. Valid & mutated/malformed RIFF/WAVE fuzzing
+      const channels = pick(rng, [1, 2, 4])
+      const bitDepth = pick(rng, [16, 32])
+      const wavRate = pick(rng, [8000, 16000, 24000, 44100, 48000])
+      const numFrames = randInt(rng, 1, 256)
+      const rawSamples = new Float32Array(numFrames * channels)
+      for (let i = 0; i < rawSamples.length; i++) {
+        rawSamples[i] = (rng() * 2.4) - 1.2
+      }
+      const encoded = encodeWav(rawSamples, { sampleRate: wavRate, channels, bitDepth })
+      const decoded = decodeWav(encoded, { mono: rng() < 0.5 })
+      assert.equal(decoded.sampleRate, wavRate)
+      assert.ok(decoded.samples.every(Number.isFinite))
+
+      // Mutate/truncate random WAV header & chunk bytes; must never crash with non-MLXError
+      const mutated = new Uint8Array(encoded.subarray(0, randInt(rng, 0, encoded.length)))
+      const flips = randInt(rng, 1, 6)
+      for (let f = 0; f < flips && mutated.length > 0; f++) {
+        mutated[randInt(rng, 0, mutated.length - 1)] = randInt(rng, 0, 255)
+      }
+      try {
+        const maybe = decodeWav(mutated)
+        assert.ok(maybe.samples instanceof Float32Array)
+      } catch (err) {
+        assert.ok(err instanceof MLXError)
+      }
+
+      // 2. Arbitrary sample-rate sinc resampling & DSP normalization
+      const monoIn = toMono(rawSamples, channels)
+      const fromRate = randInt(rng, 8000, 48000)
+      const toRate = randInt(rng, 8000, 48000)
+      const taps = pick(rng, [4, 8, 16, 32])
+      const resampled = peakNormalize(resample(monoIn, fromRate, toRate, { taps }))
+      assert.ok(resampled.every(Number.isFinite))
+
+      // 3. Metal GPU logMelSpectrogram across varying lengths, mel bins, hops & paddings
+      const melInput = padOrTrim(resampled, randInt(rng, 16, 2048))
+      const nMels = pick(rng, [40, 80, 128])
+      const hopLength = pick(rng, [80, 160])
+      const padding = randInt(rng, 0, 200)
+      {
+        using mel = logMelSpectrogram(melInput, { nMels, hopLength, padding })
+        evalSync(mel)
+        assert.equal(mel.shape[1], nMels)
+        assert.equal(tidy(() => Boolean(min(isfinite(mel)).item())), true)
+      }
+
+      // 4. Streaming VADStream with randomized micro-chunk boundaries
+      const vadLen = randInt(rng, 1600, 9600)
+      const vadSignal = new Float32Array(vadLen)
+      const burstStart = Math.floor(vadLen * 0.2)
+      const burstEnd = Math.floor(vadLen * 0.75)
+      for (let i = burstStart; i < burstEnd; i++) {
+        vadSignal[i] = 0.35 * Math.sin((2 * Math.PI * 350 * i) / 16000)
+      }
+      const batchSegs = detectSpeechSegments(vadSignal, { sampleRate: 16000 })
+      assert.ok(Array.isArray(batchSegs))
+
+      {
+        using stream = new VADStream({ sampleRate: 16000 })
+        let pos = 0
+        while (pos < vadSignal.length) {
+          const step = randInt(rng, 1, 513)
+          const end = Math.min(vadSignal.length, pos + step)
+          const out = stream.process(vadSignal.subarray(pos, end))
+          for (const seg of out) {
+            assert.ok(seg.endSample >= seg.startSample)
+          }
+          pos = end
+        }
+        const tail = stream.flush()
+        for (const seg of tail) {
+          assert.ok(seg.endSample <= vadSignal.length)
+        }
+      }
+
+      // 5. Multi-byte UTF-8 byte-BPE roundtrip without U+FFFD replacement corruption
+      const charCount = randInt(rng, 1, 48)
+      let randText = ''
+      for (let c = 0; c < charCount; c++) {
+        randText += pick(rng, UNICODE_POOL)
+      }
+      const tokenIds = sharedTokenizer.encode(randText)
+      const roundtripped = sharedTokenizer.decode(tokenIds)
+      assert.equal(roundtripped, randText)
+      assert.equal(roundtripped.includes('\uFFFD'), false)
+
+      // 6. SRT / VTT timestamp edge-case formatting
+      const tStart = (rng() * 7200) - 5.0
+      const tEnd = tStart + rng() * 30.0
+      const srtTs = formatTimestamp(tStart, { separator: ',' })
+      const vttTs = formatTimestamp(tEnd, { separator: '.' })
+      assert.match(srtTs, /^\d{2,}:\d{2}:\d{2},\d{3}$/)
+      assert.match(vttTs, /^\d{2,}:\d{2}:\d{2}\.\d{3}$/)
+
+      const dummyRes = {
+        text: randText.trim() || 'ok',
+        language: 'en',
+        duration: 10,
+        segments: [
+          {
+            id: 0,
+            start: Math.max(0, tStart),
+            end: Math.max(0, tEnd),
+            text: randText.trim() || 'ok',
+            tokens: tokenIds,
+            avgLogprob: -0.2,
+            noSpeechProb: 0.05
+          }
+        ]
+      }
+      assert.ok(formatSrt(dummyRes).includes('-->'))
+      assert.ok(formatVtt(dummyRes).startsWith('WEBVTT'))
+
+      clearMelFilterCache()
+      clearCache()
+      const iterDelta = memorySnapshot().active - iterBase
+      assert.equal(iterDelta, 0, `Seed ${seed} leaked ${iterDelta} B of active Unified Memory`)
+    }
+  )
+
+  yield test`entire audio/vad/stt fuzz suite finishes with 0 B active Unified Memory delta`(() => {
+    clearMelFilterCache()
+    clearCache()
+    assert.equal(memorySnapshot().active - suiteStartActive, 0)
+  })
+}
