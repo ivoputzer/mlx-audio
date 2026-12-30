@@ -50,6 +50,7 @@ const WORKSPACES = [
     version: '0.0.0-draft.1',
     entrypoints: [
       ['mlx-tts', 'index.d.ts'],
+      ['mlx-tts/layers', 'lib/layers.d.ts'],
       ['mlx-tts/kokoro', 'lib/kokoro.d.ts'],
       ['mlx-tts/cli', 'lib/cli.d.ts']
     ],

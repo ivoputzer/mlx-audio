@@ -1,6 +1,34 @@
 export declare const version: string
 
 export {
+  WeightNormConv1d,
+  WeightNormConvTranspose1d,
+  AdaIN1d,
+  AdaLayerNorm,
+  Snake1d,
+  AdaINResBlock1d,
+  LSTM,
+  BiLSTM
+} from './lib/layers.js'
+
+export type {
+  ResBlockActivation,
+  LayoutCallOptions,
+  WeightNormConv1dOptions,
+  WeightNormConvTranspose1dOptions,
+  AdaIN1dOptions,
+  AdaLayerNormOptions,
+  Snake1dOptions,
+  AdaINResBlock1dOptions,
+  LSTMOptions,
+  LSTMStateResult,
+  LSTMCallOptions,
+  BiLSTMOptions,
+  BiLSTMStateResult,
+  BiLSTMCallOptions
+} from './lib/layers.js'
+
+export {
   DEFAULT_KOKORO_MODEL,
   DEFAULT_KOKORO_VOICE,
   KOKORO_SAMPLE_RATE,
