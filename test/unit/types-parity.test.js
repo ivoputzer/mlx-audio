@@ -51,6 +51,8 @@ const WORKSPACES = [
     entrypoints: [
       ['mlx-tts', 'index.d.ts'],
       ['mlx-tts/layers', 'lib/layers.d.ts'],
+      ['mlx-tts/tokenizer', 'lib/tokenizer.d.ts'],
+      ['mlx-tts/phonemize', 'lib/phonemize.d.ts'],
       ['mlx-tts/kokoro', 'lib/kokoro.d.ts'],
       ['mlx-tts/cli', 'lib/cli.d.ts']
     ],

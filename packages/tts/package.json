@@ -37,6 +37,14 @@
       "types": "./lib/layers.d.ts",
       "default": "./lib/layers.js"
     },
+    "./tokenizer": {
+      "types": "./lib/tokenizer.d.ts",
+      "default": "./lib/tokenizer.js"
+    },
+    "./phonemize": {
+      "types": "./lib/phonemize.d.ts",
+      "default": "./lib/phonemize.js"
+    },
     "./kokoro": {
       "types": "./lib/kokoro.d.ts",
       "default": "./lib/kokoro.js"
