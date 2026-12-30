@@ -1,0 +1,55 @@
+{
+  "name": "mlx-vad",
+  "version": "0.1.0",
+  "description": "Apple Silicon Metal spectral and RMS energy voice activity detector, 30-second Whisper valley chunker, and streaming VADStream for Node.js.",
+  "license": "MIT",
+  "author": "Ivo von Putzer Reibegg",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ivoputzer/mlx-audio.git",
+    "directory": "packages/vad"
+  },
+  "homepage": "https://github.com/ivoputzer/mlx-audio#readme",
+  "bugs": {
+    "url": "https://github.com/ivoputzer/mlx-audio/issues"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "README.md",
+    "index.js",
+    "index.d.ts",
+    "lib/"
+  ],
+  "keywords": [
+    "mlx",
+    "apple-silicon",
+    "metal",
+    "vad",
+    "voice-activity-detection",
+    "speech-segmentation",
+    "whisper",
+    "audio"
+  ],
+  "dependencies": {
+    "mlx-core": "^1.1.0",
+    "mlx-audio": "^0.1.0"
+  }
+}
