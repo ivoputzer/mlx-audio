@@ -15,6 +15,46 @@ Pure-JavaScript Apple Silicon audio DSP, voice activity detection, Whisper speec
 * **Deterministic Unified Memory (`0 B` Leak)**: Explicit `tidy()` / `asyncTidy()` graph scoping and `using` (`[Symbol.dispose]()`) model lifecycles across every encoder, cross-attention cache, and decoder step.
 * **100.00% Test Coverage**: Every workspace maintains `100.00%` line, branch, and function coverage alongside seeded `yieldx` fuzzers and Python `mlx` differential parity checks.
 
+## Architecture & Dependency Graph
+
+All internal dependencies form a strict 4-layer acyclic DAG (teal = live `v0.1.0` releases; dashed crimson-rose = `0.0.0-draft.1` Phase 2/3 scaffolds published under `--tag draft`):
+
+```mermaid
+flowchart LR
+  classDef base fill:#161b22,stroke:#6e7681,stroke-width:1.5px,color:#f0f6fc
+  classDef live fill:#0d2b2a,stroke:#43a9a3,stroke-width:2px,color:#e6fffa
+  classDef draft fill:#2b1118,stroke:#ff335f,stroke-width:2px,stroke-dasharray:5 4,color:#ffeef2
+
+  core(["mlx-core"]):::base
+  nn(["mlx-nn"]):::base
+  audio["mlx-audio"]:::live
+  vad["mlx-vad"]:::live
+
+  stt["mlx-stt"]:::live
+  tts["mlx-tts (draft)"]:::draft
+  voice["mlx-voice (draft)"]:::draft
+
+  whisper["mlx-whisper"]:::live
+  transcribe["mlx-transcribe"]:::live
+  metalStt["metal-stt"]:::live
+
+  kokoro["mlx-kokoro (draft)"]:::draft
+  say["mlx-say (draft)"]:::draft
+  metalTts["metal-tts (draft)"]:::draft
+
+  core --> nn
+  core --> audio
+  audio --> vad
+
+  nn & vad --> stt
+  nn & audio --> tts
+
+  stt & tts -.-> voice
+
+  stt --> whisper & transcribe & metalStt
+  tts -.-> kokoro & say & metalTts
+```
+
 ## Packages
 
 | Package | Path | Version | Description |
@@ -25,11 +65,11 @@ Pure-JavaScript Apple Silicon audio DSP, voice activity detection, Whisper speec
 | [`mlx-whisper`](./seo/whisper) | `seo/whisper` | `0.1.0` | Whisper-focused facade & `npx mlx-whisper` CLI over `mlx-stt`. |
 | [`mlx-transcribe`](./seo/transcribe) | `seo/transcribe` | `0.1.0` | Ergonomic transcription facade & `npx mlx-transcribe` CLI over `mlx-stt`. |
 | [`metal-stt`](./seo/metal-stt) | `seo/metal-stt` | `0.1.0` | Hardware-branded Apple Metal STT alias & `npx metal-stt` CLI over `mlx-stt`. |
-| [`mlx-tts`](./packages/tts) | `packages/tts` | `0.0.0-draft.0` | Phase 2 neural text-to-speech (`Kokoro-82M` StyleTTS2 + ISTFTNet at `24 kHz`) & `mlx-tts` CLI scaffold. |
-| [`mlx-kokoro`](./seo/kokoro) | `seo/kokoro` | `0.0.0-draft.0` | Phase 2 `Kokoro-82M` TTS facade & `npx mlx-kokoro` CLI over `mlx-tts`. |
-| [`mlx-say`](./seo/say) | `seo/say` | `0.0.0-draft.0` | Phase 2 drop-in neural `/usr/bin/say` facade & `npx mlx-say` CLI over `mlx-tts`. |
-| [`metal-tts`](./seo/metal-tts) | `seo/metal-tts` | `0.0.0-draft.0` | Phase 2 hardware-branded Apple Metal TTS alias & `npx metal-tts` CLI over `mlx-tts`. |
-| [`mlx-voice`](./packages/voice) | `packages/voice` | `0.0.0-draft.0` | Phase 3 duplex voice session orchestrator (`mlx-vad` + `mlx-stt` + `mlx-tts`) & `mlx-voice` CLI scaffold. |
+| [`mlx-tts`](./packages/tts) | `packages/tts` | `0.0.0-draft.1` | Phase 2 neural text-to-speech (`Kokoro-82M` StyleTTS2 + ISTFTNet at `24 kHz`) & `mlx-tts` CLI scaffold. |
+| [`mlx-kokoro`](./seo/kokoro) | `seo/kokoro` | `0.0.0-draft.1` | Phase 2 `Kokoro-82M` TTS facade & `npx mlx-kokoro` CLI over `mlx-tts`. |
+| [`mlx-say`](./seo/say) | `seo/say` | `0.0.0-draft.1` | Phase 2 drop-in neural `/usr/bin/say` facade & `npx mlx-say` CLI over `mlx-tts`. |
+| [`metal-tts`](./seo/metal-tts) | `seo/metal-tts` | `0.0.0-draft.1` | Phase 2 hardware-branded Apple Metal TTS alias & `npx metal-tts` CLI over `mlx-tts`. |
+| [`mlx-voice`](./packages/voice) | `packages/voice` | `0.0.0-draft.1` | Phase 3 duplex voice session orchestrator (`mlx-vad` + `mlx-stt` + `mlx-tts`) & `mlx-voice` CLI scaffold. |
 
 ## Quick Start
 
