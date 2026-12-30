@@ -1,0 +1,116 @@
+name: cd
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-release:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'npm' || null }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          registry-url: https://registry.npmjs.org
+          cache: npm
+
+      - name: Install Node.js dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run unit + Metal GPU test suites with 100% LCOV coverage gate
+        run: npm test
+
+      - name: Upload coverage to Coveralls
+        if: hashFiles('lcov.info') != ''
+        uses: coverallsapp/github-action@v2
+        continue-on-error: true
+        with:
+          file: lcov.info
+
+      - name: Run end-to-end domain examples (0 B memory delta)
+        run: npm run test:examples
+
+      - name: Run yieldx O(1)-memory fuzz smoke suite
+        env:
+          FUZZ_ITERATIONS: "500"
+        run: npm run fuzz
+
+      - name: Verify npm tarball payloads across all workspaces
+        run: npm run pack:check
+
+      - name: Topological OIDC npm publish & GitHub release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          WORKSPACES=(
+            "packages/audio"
+            "packages/vad"
+            "packages/stt"
+            "seo/whisper"
+            "seo/transcribe"
+            "seo/metal-stt"
+          )
+
+          for dir in "${WORKSPACES[@]}"; do
+            NAME=$(jq -r .name "$dir/package.json")
+            VERSION=$(jq -r .version "$dir/package.json")
+
+            if [[ "$VERSION" == *-* ]] || [ "$VERSION" = "0.0.0" ]; then
+              echo "Skipping $NAME@$VERSION ($dir): draft or prerelease version."
+              continue
+            fi
+
+            PUBLISHED=$(npm view "${NAME}@${VERSION}" version 2>/dev/null || true)
+            if [ "$PUBLISHED" = "$VERSION" ]; then
+              echo "$NAME@$VERSION ($dir) is already published on npm. Skipping."
+              continue
+            fi
+
+            echo "Publishing $NAME@$VERSION from workspace $dir..."
+            npm publish --workspace="$dir" --provenance --access public
+
+            TAG="${NAME}-v${VERSION}"
+            if ! gh release view "$TAG" >/dev/null 2>&1; then
+              TARBALL=$(npm pack --workspace="$dir" | tail -n 1)
+              gh release create "$TAG" "$TARBALL" \
+                --title "${NAME}@${VERSION}" \
+                --latest \
+                --generate-notes \
+                --target "$TARGET_SHA"
+              rm -f "$TARBALL"
+            else
+              echo "GitHub release $TAG already exists. Skipping."
+            fi
+
+            for attempt in 1 2 3 4 5 6; do
+              CHECK=$(npm view "${NAME}@${VERSION}" version 2>/dev/null || true)
+              if [ "$CHECK" = "$VERSION" ]; then
+                break
+              fi
+              sleep 2
+            done
+          done
