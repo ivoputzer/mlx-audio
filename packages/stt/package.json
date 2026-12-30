@@ -1,0 +1,63 @@
+{
+  "name": "mlx-stt",
+  "version": "0.1.0",
+  "description": "Apple Silicon Whisper speech-to-text engine (FP16, 8-bit & 4-bit quantized), byte-level BPE tokenizer, subtitle formatters, and CLI built on mlx-core and mlx-nn.",
+  "license": "MIT",
+  "author": "Ivo von Putzer Reibegg",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ivoputzer/mlx-audio.git",
+    "directory": "packages/stt"
+  },
+  "homepage": "https://github.com/ivoputzer/mlx-audio#readme",
+  "bugs": {
+    "url": "https://github.com/ivoputzer/mlx-audio/issues"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./tokenizer": {
+      "types": "./lib/tokenizer.d.ts",
+      "default": "./lib/tokenizer.js"
+    }
+  },
+  "files": [
+    "LICENSE",
+    "README.md",
+    "index.js",
+    "index.d.ts",
+    "lib/",
+    "bin/"
+  ],
+  "keywords": [
+    "mlx",
+    "apple-silicon",
+    "metal",
+    "whisper",
+    "stt",
+    "speech-to-text",
+    "transcription",
+    "srt",
+    "vtt"
+  ],
+  "dependencies": {
+    "mlx-core": "^1.1.0",
+    "mlx-nn": "^0.1.0",
+    "mlx-audio": "^0.1.0",
+    "mlx-vad": "^0.1.0"
+  }
+}
