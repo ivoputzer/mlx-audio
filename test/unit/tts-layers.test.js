@@ -4,7 +4,6 @@ import {
   MLXError,
   array,
   clearCache,
-  evalSync,
   isfinite,
   max,
   memorySnapshot,
@@ -35,13 +34,12 @@ describe('mlx-tts/layers Isolated Vocoder & Recurrent Layers (WeightNorm, AdaIN,
 
   before(() => {
     randomSeed(202602)
-    tidy(() => evalSync(randomNormal([1])))
-    tidy(() => evalSync(randomNormal([1])))
     clearCache()
     baselineMemory = memorySnapshot().active
   })
 
   after(() => {
+    randomSeed(202602)
     clearCache()
     const delta = memorySnapshot().active - baselineMemory
     assert.equal(delta, 0, `Expected 0 B active Unified Memory leak in tts-layers suite, got ${delta} B`)

@@ -4,8 +4,8 @@ import { MLXError, array, clearCache, evalSync, memorySnapshot, tidy } from 'mlx
 import {
   DEFAULT_KOKORO_MODEL,
   DEFAULT_KOKORO_VOICE,
-  ERR_MLX_TTS_NOT_IMPLEMENTED,
   KOKORO_SAMPLE_RATE,
+  KokoroModel,
   loadKokoro,
   runTtsCli,
   synthesize,
@@ -40,7 +40,7 @@ function createCaptureIo () {
   }
 }
 
-describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', () => {
+describe('TTS Facades, CLI Contract & Phase 3 mlx-voice Scaffold', () => {
   let baselineMemory = 0
 
   before(() => {
@@ -63,6 +63,7 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', (
     assert.equal(DEFAULT_KOKORO_MODEL, 'mlx-community/Kokoro-82M-bf16')
     assert.equal(DEFAULT_KOKORO_VOICE, 'af_heart')
     assert.equal(KOKORO_SAMPLE_RATE, 24000)
+    assert.equal(kokoroSubpath.KokoroModel, KokoroModel)
     assert.equal(kokoroSubpath.synthesize, synthesize)
     assert.equal(kokoroSubpath.synthesizeKokoro, synthesizeKokoro)
     assert.equal(kokoroSubpath.loadKokoro, loadKokoro)
@@ -70,6 +71,7 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', (
 
     // Facade workspace re-export parity
     assert.equal(mlxKokoro.version, '0.0.0-draft.1')
+    assert.equal(mlxKokoro.KokoroModel, KokoroModel)
     assert.equal(mlxKokoro.synthesizeKokoro, synthesizeKokoro)
     assert.equal(mlxKokoro.loadKokoro, loadKokoro)
     assert.equal(mlxSay.version, '0.0.0-draft.1')
@@ -88,20 +90,9 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', (
     await assert.rejects(() => synthesize('   '), MLXError)
     await assert.rejects(() => synthesize('hello\0world'), MLXError)
     await assert.rejects(() => synthesizeKokoro('hello', 'bad'), MLXError)
-
-    // Deterministic Phase 2 not-implemented status error (including null-prototype options)
-    const nullProtoOpts = Object.create(null)
-    await assert.rejects(
-      () => loadKokoro(),
-      err => err.code === ERR_MLX_TTS_NOT_IMPLEMENTED && err.message.includes('Phase 2')
-    )
-    await assert.rejects(
-      () => synthesize('Hello Apple Silicon', nullProtoOpts),
-      err => err.code === ERR_MLX_TTS_NOT_IMPLEMENTED && err.message.includes('Phase 2')
-    )
   })
 
-  it('handles runTtsCli --help, --version, invalid flags, and Phase 2 status exit cleanly', async () => {
+  it('handles runTtsCli --help, --version, invalid flags, and status exit cleanly', async () => {
     const helpCap = createCaptureIo()
     assert.equal(await runTtsCli(['--help'], helpCap.io, { binName: 'mlx-kokoro' }), 0)
     assert.ok(helpCap.getOut().includes('Usage: mlx-kokoro'))
@@ -116,7 +107,6 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', (
 
     const runCap = createCaptureIo()
     assert.equal(await runTtsCli(['Hello world', '--voice', 'af_heart', '--play'], runCap.io), 1)
-    assert.ok(runCap.getErr().includes('Phase 2'))
 
     // Default process.stdout / process.stderr callbacks
     const origStdout = process.stdout.write
@@ -129,7 +119,7 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', (
       assert.equal(await runTtsCli(['--version']), 0)
       assert.ok(stdBuf.includes('v0.0.0-draft.1'))
       assert.equal(await runTtsCli(['Hello']), 1)
-      assert.ok(errBuf.includes('Phase 2'))
+      assert.ok(errBuf.length > 0)
     } finally {
       process.stdout.write = origStdout
       process.stderr.write = origStderr
@@ -141,7 +131,6 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', (
     assert.equal(DEFAULT_VOICE_STT_MODEL, 'mlx-community/whisper-large-v3-turbo')
     assert.equal(voiceCliSubpath.runVoiceCli, runVoiceCli)
 
-    // Validation errors on createVoiceSession
     assert.throws(() => createVoiceSession(null), TypeError)
     assert.throws(() => createVoiceSession([]), TypeError)
     assert.throws(() => createVoiceSession(new Date()), TypeError)
@@ -150,7 +139,6 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', (
     assert.throws(() => createVoiceSession({ voice: 123 }), TypeError)
     assert.throws(() => createVoiceSession({ sampleRate: 500 }), MLXError)
 
-    // Default & custom options + live VADStream pushAudio + speak Phase 3 contract + disposal
     {
       using defaultSession = createVoiceSession()
       assert.ok(defaultSession instanceof VoiceSession)
@@ -185,7 +173,6 @@ describe('Phase 2/3 Draft Workspace Scaffolds (mlx-tts, facades & mlx-voice)', (
     assert.throws(() => session.pushAudio(new Float32Array(160)), /disposed/)
     await assert.rejects(() => session.speak('after dispose'), /disposed/)
 
-    // runVoiceCli coverage (--help, --version, invalid flag, Phase 3 status, default stdio)
     const helpCap = createCaptureIo()
     assert.equal(await runVoiceCli(['--help'], helpCap.io), 0)
     assert.ok(helpCap.getOut().includes('Usage: mlx-voice'))
