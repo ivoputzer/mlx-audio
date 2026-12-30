@@ -8,7 +8,7 @@
 [![version](https://img.shields.io/npm/v/mlx-audio.svg?style=flat-square&colorB=007EC6)](https://www.npmjs.com/package/mlx-audio)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square&colorB=007EC6)](https://spdx.org/licenses/MIT)
 
-Pure-JavaScript Apple Silicon audio DSP, voice activity detection, and Whisper speech-to-text monorepo for Node.js (`>= 24.0.0`), powered by **`mlx-core`** and **`mlx-nn`** on Metal Unified Memory.
+Pure-JavaScript Apple Silicon audio DSP, voice activity detection, Whisper speech-to-text, Kokoro neural text-to-speech, and duplex voice monorepo for Node.js (`>= 24.0.0`), powered by **`mlx-core`** and **`mlx-nn`** on Metal Unified Memory.
 
 * **Zero External Runtime Dependencies**: Pure ES2026 `.js` + hand-authored `.d.ts` declarations across every package — zero C/C++ addons, zero `ffmpeg` install requirement, zero build steps.
 * **Apple Silicon Metal Accelerated**: Slaney log-Mel spectrograms (`80` & `128` bins), spectral voice activity detection, and Whisper (`tiny` through `large-v3-turbo`, FP16 / 8-bit / 4-bit quantized) execute directly on Apple Silicon GPU via `mlx-core` and `mlx-nn`.
@@ -17,14 +17,19 @@ Pure-JavaScript Apple Silicon audio DSP, voice activity detection, and Whisper s
 
 ## Packages
 
-| Package | Path | Description |
-| :--- | :--- | :--- |
-| [`mlx-audio`](./packages/audio) | `packages/audio` | Zero-dep RIFF/WAVE PCM & float codec, windowed-sinc resampler, macOS `afconvert`/`afplay` media I/O, and Metal log-Mel filterbanks (`80` & `128` bins). |
-| [`mlx-vad`](./packages/vad) | `packages/vad` | Sub-millisecond Metal spectral + RMS energy voice activity detector, 30 s Whisper valley chunker, and streaming `VADStream`. |
-| [`mlx-stt`](./packages/stt) | `packages/stt` | Apple Silicon Whisper speech-to-text engine (FP16 / 8-bit / 4-bit, byte-BPE tokenizer, language detection, temperature fallback, SRT/VTT/JSON) & `mlx-stt` CLI. |
-| [`mlx-whisper`](./seo/whisper) | `seo/whisper` | Whisper-focused facade & `npx mlx-whisper` CLI over `mlx-stt`. |
-| [`mlx-transcribe`](./seo/transcribe) | `seo/transcribe` | Ergonomic transcription facade & `npx mlx-transcribe` CLI over `mlx-stt`. |
-| [`metal-stt`](./seo/metal-stt) | `seo/metal-stt` | Hardware-branded Apple Metal STT alias & `npx metal-stt` CLI over `mlx-stt`. |
+| Package | Path | Version | Description |
+| :--- | :--- | :---: | :--- |
+| [`mlx-audio`](./packages/audio) | `packages/audio` | `0.1.0` | Zero-dep RIFF/WAVE PCM & float codec, windowed-sinc resampler, macOS `afconvert`/`afplay` media I/O, and Metal log-Mel filterbanks (`80` & `128` bins). |
+| [`mlx-vad`](./packages/vad) | `packages/vad` | `0.1.0` | Sub-millisecond Metal spectral + RMS energy voice activity detector, 30 s Whisper valley chunker, and streaming `VADStream`. |
+| [`mlx-stt`](./packages/stt) | `packages/stt` | `0.1.0` | Apple Silicon Whisper speech-to-text engine (FP16 / 8-bit / 4-bit, byte-BPE tokenizer, language detection, temperature fallback, SRT/VTT/JSON) & `mlx-stt` CLI. |
+| [`mlx-whisper`](./seo/whisper) | `seo/whisper` | `0.1.0` | Whisper-focused facade & `npx mlx-whisper` CLI over `mlx-stt`. |
+| [`mlx-transcribe`](./seo/transcribe) | `seo/transcribe` | `0.1.0` | Ergonomic transcription facade & `npx mlx-transcribe` CLI over `mlx-stt`. |
+| [`metal-stt`](./seo/metal-stt) | `seo/metal-stt` | `0.1.0` | Hardware-branded Apple Metal STT alias & `npx metal-stt` CLI over `mlx-stt`. |
+| [`mlx-tts`](./packages/tts) | `packages/tts` | `0.0.0-draft.0` | Phase 2 neural text-to-speech (`Kokoro-82M` StyleTTS2 + ISTFTNet at `24 kHz`) & `mlx-tts` CLI scaffold. |
+| [`mlx-kokoro`](./seo/kokoro) | `seo/kokoro` | `0.0.0-draft.0` | Phase 2 `Kokoro-82M` TTS facade & `npx mlx-kokoro` CLI over `mlx-tts`. |
+| [`mlx-say`](./seo/say) | `seo/say` | `0.0.0-draft.0` | Phase 2 drop-in neural `/usr/bin/say` facade & `npx mlx-say` CLI over `mlx-tts`. |
+| [`metal-tts`](./seo/metal-tts) | `seo/metal-tts` | `0.0.0-draft.0` | Phase 2 hardware-branded Apple Metal TTS alias & `npx metal-tts` CLI over `mlx-tts`. |
+| [`mlx-voice`](./packages/voice) | `packages/voice` | `0.0.0-draft.0` | Phase 3 duplex voice session orchestrator (`mlx-vad` + `mlx-stt` + `mlx-tts`) & `mlx-voice` CLI scaffold. |
 
 ## Quick Start
 
@@ -61,11 +66,11 @@ npx metal-stt memo.caf --no-vad
 
 ```bash
 npm run lint          # neostandard ES2026 lint check
-npm test              # 100.00% line, branch & function coverage gate across all workspaces
+npm test              # 100.00% line, branch & function coverage gate across all 11 workspaces
 npm run test:examples # end-to-end audio DSP, VAD & 4-bit Whisper examples (0 B leak)
 npm run fuzz          # seeded yieldx codec, DSP, BPE & VAD fuzz suite (0 B leak)
 npm run test:parity   # differential numerical parity vs Python mlx & NumPy
-npm run pack:check    # tarball payload audit across all 6 workspaces
+npm run pack:check    # tarball payload audit across all 11 workspaces
 ```
 
 ## License

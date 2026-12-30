@@ -70,9 +70,14 @@ jobs:
             "packages/audio"
             "packages/vad"
             "packages/stt"
+            "packages/tts"
+            "packages/voice"
             "seo/whisper"
             "seo/transcribe"
             "seo/metal-stt"
+            "seo/kokoro"
+            "seo/say"
+            "seo/metal-tts"
           )
 
           for dir in "${WORKSPACES[@]}"; do
