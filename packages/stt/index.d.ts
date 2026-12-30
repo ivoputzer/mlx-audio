@@ -42,3 +42,41 @@ export type {
   WhisperInitOptions,
   LoadWhisperOptions
 } from './lib/whisper.js'
+
+export {
+  formatTimestamp,
+  formatTxt,
+  formatSrt,
+  formatVtt,
+  formatJson,
+  formatTranscription
+} from './lib/format.js'
+
+export type {
+  TranscriptionSegment,
+  TranscriptionResult,
+  TranscriptionOutputFormat,
+  FormatTimestampOptions,
+  FormatJsonOptions
+} from './lib/format.js'
+
+export {
+  loadModel,
+  compressionRatio,
+  detectLanguage,
+  transcribe
+} from './lib/transcribe.js'
+
+export type {
+  LanguageDetectionResult,
+  TranscribeOptions
+} from './lib/transcribe.js'
+
+export {
+  runCli
+} from './lib/cli.js'
+
+export type {
+  CliIo,
+  RunCliConfig
+} from './lib/cli.js'

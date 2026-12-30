@@ -7,6 +7,9 @@
   "type": "module",
   "main": "./index.js",
   "types": "./index.d.ts",
+  "bin": {
+    "mlx-stt": "./bin/mlx-stt.js"
+  },
   "os": [
     "darwin"
   ],
@@ -30,13 +33,17 @@
       "types": "./index.d.ts",
       "default": "./index.js"
     },
+    "./whisper": {
+      "types": "./lib/whisper.d.ts",
+      "default": "./lib/whisper.js"
+    },
     "./tokenizer": {
       "types": "./lib/tokenizer.d.ts",
       "default": "./lib/tokenizer.js"
     },
-    "./whisper": {
-      "types": "./lib/whisper.d.ts",
-      "default": "./lib/whisper.js"
+    "./format": {
+      "types": "./lib/format.d.ts",
+      "default": "./lib/format.js"
     }
   },
   "files": [

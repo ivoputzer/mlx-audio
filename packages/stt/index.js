@@ -19,3 +19,23 @@ export {
   Whisper,
   loadWhisper
 } from './lib/whisper.js'
+
+export {
+  formatTimestamp,
+  formatTxt,
+  formatSrt,
+  formatVtt,
+  formatJson,
+  formatTranscription
+} from './lib/format.js'
+
+export {
+  loadModel,
+  compressionRatio,
+  detectLanguage,
+  transcribe
+} from './lib/transcribe.js'
+
+export {
+  runCli
+} from './lib/cli.js'
