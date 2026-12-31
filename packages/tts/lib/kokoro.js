@@ -277,6 +277,11 @@ export function normalizeKokoroConfig (rawConfig = {}) {
   const dimIn = assertPositiveInt(rawConfig.dim_in ?? 64, 'normalizeKokoroConfig', 'dim_in')
   const nLayer = assertPositiveInt(rawConfig.n_layer ?? 3, 'normalizeKokoroConfig', 'n_layer')
   const maxConvDim = assertPositiveInt(rawConfig.max_conv_dim ?? hiddenDim, 'normalizeKokoroConfig', 'max_conv_dim')
+  const decoderEncodeDim = assertPositiveInt(
+    rawConfig.decoder_encode_dim ?? (maxConvDim * 2),
+    'normalizeKokoroConfig',
+    'decoder_encode_dim'
+  )
   const maxDur = assertPositiveInt(rawConfig.max_dur ?? 50, 'normalizeKokoroConfig', 'max_dur')
   const textEncoderKernelSize = assertPositiveInt(
     rawConfig.text_encoder_kernel_size ?? 5,
@@ -398,6 +403,7 @@ export function normalizeKokoroConfig (rawConfig = {}) {
     dim_in: dimIn,
     n_layer: nLayer,
     max_conv_dim: maxConvDim,
+    decoder_encode_dim: decoderEncodeDim,
     max_dur: maxDur,
     text_encoder_kernel_size: textEncoderKernelSize,
     sample_rate: sampleRate,
@@ -426,9 +432,12 @@ class AlbertEmbeddings extends Module {
     return tidy(() => {
       const posIds = expandDims(arange(0, seqLen, 1, 'int32'), 0)
       const typeIds = zeros([batch, seqLen], 'int32')
-      const sumEmb = add(
-        add(this.word_embeddings(inputIds), this.position_embeddings(posIds)),
-        this.token_type_embeddings(typeIds)
+      const sumEmb = matchDtype(
+        add(
+          add(this.word_embeddings(inputIds), this.position_embeddings(posIds)),
+          this.token_type_embeddings(typeIds)
+        ),
+        this.LayerNorm.weight.dtype
       )
       return this.LayerNorm(sumEmb)
     })
@@ -579,7 +588,7 @@ export class KokoroTextEncoder extends Module {
 
   forward (inputIds) {
     return tidy(() => {
-      let h = this.embedding(inputIds)
+      let h = matchDtype(this.embedding(inputIds), this.lstm.forwardLstm.Wx.dtype)
       for (const blk of this.cnn) {
         h = blk(h)
       }
@@ -657,7 +666,7 @@ class DurationEncoder extends Module {
       let h = x
       for (let i = 0; i < this.lstms.length; i += 2) {
         h = this.lstms[i](concat([h, sExpanded], { axis: -1 }))
-        h = leakyRelu(this.lstms[i + 1](h, style), 0.2)
+        h = this.lstms[i + 1](h, style)
       }
       return concat([h, sExpanded], { axis: -1 })
     })
@@ -905,7 +914,7 @@ export class ISTFTGenerator extends Module {
         h = this.ups[i](h)
 
         if (i === this.numUpsamples - 1) {
-          h = pad(h, [[0, 0], [1, 0], [0, 0]], { mode: 'edge' })
+          h = concat([slice(h, [0, 1, 0], [h.shape[0], 2, h.shape[2]]), h], { axis: 1 })
         }
 
         const minLen = Math.min(h.shape[1], xSource.shape[1])
@@ -942,7 +951,7 @@ export class KokoroDecoder extends Module {
     super()
     const hiddenDim = cfg.hidden_dim
     const styleDim = cfg.style_dim
-    const maxConvDim = cfg.max_conv_dim
+    const encodeDim = cfg.decoder_encode_dim
     const asrResDim = cfg.dim_in
     const initCh = cfg.istftnet.upsample_initial_channel
 
@@ -950,12 +959,12 @@ export class KokoroDecoder extends Module {
     this.N_conv = new WeightNormConv1d(1, 1, 3, { stride: 2, padding: 1, dtype })
     this.asr_res = new WeightNormConv1d(hiddenDim, asrResDim, 1, { dtype })
 
-    this.encode = new StyleAdaINResBlock(hiddenDim + 2, maxConvDim, styleDim, { dtype })
-    const decodeIn = maxConvDim + asrResDim + 2
+    this.encode = new StyleAdaINResBlock(hiddenDim + 2, encodeDim, styleDim, { dtype })
+    const decodeIn = encodeDim + asrResDim + 2
     this.decode = new ModuleList([
-      new StyleAdaINResBlock(decodeIn, maxConvDim, styleDim, { dtype }),
-      new StyleAdaINResBlock(decodeIn, maxConvDim, styleDim, { dtype }),
-      new StyleAdaINResBlock(decodeIn, maxConvDim, styleDim, { dtype }),
+      new StyleAdaINResBlock(decodeIn, encodeDim, styleDim, { dtype }),
+      new StyleAdaINResBlock(decodeIn, encodeDim, styleDim, { dtype }),
+      new StyleAdaINResBlock(decodeIn, encodeDim, styleDim, { dtype }),
       new StyleAdaINResBlock(decodeIn, initCh, styleDim, { upsample: true, dtype })
     ])
     this.generator = new ISTFTGenerator(styleDim, cfg.sample_rate, cfg.istftnet, dtype)
@@ -1053,10 +1062,10 @@ export function sanitizeKokoroWeights (weights, model = null) {
       .replace(/^module\./, '')
       .replace(/\b(bert|bert_encoder|predictor|text_encoder|decoder)\.module\./g, '$1.')
 
-    const lstmBiasMatch = /^(.+)\.(bias_ih_l0|bias_hh_l0|bias_ih_l0_reverse|bias_hh_l0_reverse)$/.exec(cleanRaw)
+    const lstmBiasMatch = /^(.+)\.(bias_ih_l0|bias_hh_l0|bias_ih_l0_reverse|bias_hh_l0_reverse|bias_ih_forward|bias_hh_forward|bias_ih_backward|bias_hh_backward)$/.exec(cleanRaw)
     if (lstmBiasMatch !== null) {
       const [, prefix, kind] = lstmBiasMatch
-      const dir = kind.endsWith('_reverse') ? 'backwardLstm' : 'forwardLstm'
+      const dir = (kind.endsWith('_reverse') || kind.endsWith('_backward')) ? 'backwardLstm' : 'forwardLstm'
       const slot = `${prefix}.${dir}.bias`
       if (!Object.hasOwn(pendingLstmBiases, slot)) {
         pendingLstmBiases[slot] = []
@@ -1326,7 +1335,7 @@ export class KokoroModel extends Module {
 
   selectStyleVector (voicePackTensor, phonemeCount) {
     const styleDim = this.config.style_dim
-    const targetDtype = this.bert_encoder.weight.dtype === 'uint32' ? this.dtype : this.bert_encoder.weight.dtype
+    const targetDtype = this.bert_encoder.scales?.dtype ?? this.bert_encoder.weight.dtype
     return tidy(() => {
       const normalized = normalizeVoiceTensorShape(voicePackTensor, styleDim, 'KokoroModel.selectStyleVector')
       const idx = Math.min(Math.max(phonemeCount - 1, 0), normalized.shape[0] - 1)
@@ -1355,7 +1364,7 @@ export class KokoroModel extends Module {
     const styleDim = this.config.style_dim
     return tidy(() => {
       const inputIds = array(idsArr, [1, idsArr.length], { dtype: 'int32' })
-      const computeDtype = this.bert_encoder.weight.dtype === 'uint32' ? this.dtype : this.bert_encoder.weight.dtype
+      const computeDtype = this.bert_encoder.scales?.dtype ?? this.bert_encoder.weight.dtype
       const ref2d = matchDtype(
         refStyle.ndim === 1 ? expandDims(refStyle, 0) : refStyle,
         computeDtype
@@ -1400,7 +1409,16 @@ export class KokoroModel extends Module {
     const seed = opts.seed === undefined ? 0 : opts.seed
     const voiceInput = opts.voice === undefined ? DEFAULT_KOKORO_VOICE : opts.voice
 
-    const tokenIds = this.tokenizer.encode(phonemeStr, { addSpecialTokens: true, truncate: true })
+    const adaptedPhonemes = (this.config.vocab !== null && !Object.hasOwn(this.config.vocab, 'B'))
+      ? phonemeStr
+        .replace(/eɪ/g, 'A')
+        .replace(/aɪ/g, 'I')
+        .replace(/oʊ/g, 'O')
+        .replace(/aʊ/g, 'W')
+        .replace(/ɔɪ/g, 'Y')
+      : phonemeStr
+
+    const tokenIds = this.tokenizer.encode(adaptedPhonemes, { addSpecialTokens: true, truncate: true })
     if (tokenIds.length <= 2) {
       return new Float32Array(0)
     }

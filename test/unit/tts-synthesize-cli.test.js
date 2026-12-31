@@ -106,7 +106,14 @@ describe('mlx-tts TtsPipeline, synthesizeStream, WAV/afplay Integration & Full C
     assert.equal(synthSubpath.synthesizeStream, synthesizeStream)
 
     assert.throws(() => new TtsPipeline({}), MLXError)
-    await assert.rejects(() => loadTtsModel(), MLXError)
+    const prevHfCache = process.env.HF_HUB_CACHE
+    process.env.HF_HUB_CACHE = tmpDir
+    try {
+      await assert.rejects(() => loadTtsModel(), MLXError)
+    } finally {
+      if (prevHfCache === undefined) delete process.env.HF_HUB_CACHE
+      else process.env.HF_HUB_CACHE = prevHfCache
+    }
     await assert.rejects(() => loadTtsModel(''), MLXError)
     await assert.rejects(() => loadTtsModel(tmpDir, null), MLXError)
 

@@ -50,6 +50,7 @@ export interface NormalizedKokoroConfig {
   readonly dim_in: number
   readonly n_layer: number
   readonly max_conv_dim: number
+  readonly decoder_encode_dim: number
   readonly max_dur: number
   readonly text_encoder_kernel_size: number
   readonly sample_rate: number

@@ -19,6 +19,8 @@ import {
 import { saveSafetensors } from 'mlx-core/io'
 import { randomNormal, randomSeed } from 'mlx-core/random'
 import { QuantizedLinear, quantize, saveWeights } from 'mlx-nn'
+import { resolveModelDir } from 'mlx-nn/io'
+import { rmsDb } from 'mlx-audio'
 import {
   CustomAlbert,
   DEFAULT_KOKORO_VOICE,
@@ -222,6 +224,10 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
       'predictor.lstm.bias_ih_l0': bIh,
       'predictor.lstm.bias_hh_l0': bHh,
       'predictor.lstm.bias_ih_l0_reverse': singleBias,
+      'text_encoder.lstm.bias_ih_forward': bIh,
+      'text_encoder.lstm.bias_hh_forward': bHh,
+      'text_encoder.lstm.bias_ih_backward': bIh,
+      'text_encoder.lstm.bias_hh_backward': singleBias,
       scalar_meta: 42
     }, refModel)
 
@@ -235,6 +241,8 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
       assert.deepEqual(sanitized['decoder.generator.resblocks.0.acts1.0.alpha'].shape, [1, 1, 16])
       assert.deepEqual(Array.from(sanitized['predictor.lstm.forwardLstm.bias'].toFloat32Array()), [11, 22, 33, 44])
       assert.deepEqual(Array.from(sanitized['predictor.lstm.backwardLstm.bias'].toFloat32Array()), [5, 6, 7, 8])
+      assert.deepEqual(Array.from(sanitized['text_encoder.lstm.forwardLstm.bias'].toFloat32Array()), [11, 22, 33, 44])
+      assert.deepEqual(Array.from(sanitized['text_encoder.lstm.backwardLstm.bias'].toFloat32Array()), [6, 8, 10, 12])
       assert.equal(sanitized.scalar_meta, 42)
     } finally {
       // Dispose newly allocated transformed tensors
@@ -244,6 +252,8 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
       sanitized['decoder.generator.resblocks.0.acts1.0.alpha'].dispose()
       sanitized['decoder.generator.resblocks.0.acts2.0.alpha'].dispose()
       sanitized['predictor.lstm.forwardLstm.bias'].dispose()
+      sanitized['text_encoder.lstm.forwardLstm.bias'].dispose()
+      sanitized['text_encoder.lstm.backwardLstm.bias'].dispose()
     }
 
     // Also verify sanitizeKokoroWeights without target model parameter inspection
@@ -438,12 +448,18 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
         await saveWeights(builder, path.join(q4Dir, 'model.safetensors'))
       }
 
-      // 2. Load FP32 (folded & unfolded), kokoro-v1_0.safetensors, weights.safetensors, and 4-bit quantized
+      // 2. Load FP32 (folded & unfolded), kokoro-v1_0.safetensors, weights.safetensors (float16 & bfloat16), and 4-bit quantized
       {
         using mV1 = await loadKokoro(v1Dir, { foldWeightNorm: false })
         assert.equal(mV1.decoder.F0_conv.isFolded, false)
         using mW = await loadKokoro(wDir, { dtype: 'float16' })
         assert.equal(mW.decoder.F0_conv.isFolded, true)
+        using mBf16 = await loadKokoro(wDir, { dtype: 'bfloat16' })
+        assert.equal(mBf16.decoder.F0_conv.weight.dtype, 'bfloat16')
+        const bf16Pcm = await mBf16.synthesizePhonemes('həlˈoʊ', {
+          voice: new Float32Array(64).fill(0.15)
+        })
+        assert.ok(bf16Pcm.length > 0 && bf16Pcm.every(Number.isFinite))
       }
 
       {
@@ -454,6 +470,26 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
         })
         assert.ok(qPcm instanceof Float32Array && qPcm.length > 0)
         assert.ok(qPcm.every(Number.isFinite))
+
+        using qBf16 = await loadKokoro(q4Dir, { dtype: 'bfloat16' })
+        const qBf16Pcm = await qBf16.synthesizePhonemes('həlˈoʊ', {
+          voice: new Float32Array(64).fill(0.15)
+        })
+        assert.ok(qBf16Pcm.length > 0 && qBf16Pcm.every(Number.isFinite))
+      }
+
+      // Misaki v1.0 vocab diphthong adaptation (vocab without 'B')
+      {
+        using misakiModel = new KokoroModel({
+          ...MINI_KOKORO_CFG,
+          decoder_encode_dim: 48,
+          vocab: { ' ': 16, A: 24, I: 25, O: 31, W: 39, Y: 41, h: 50, ə: 83, l: 54, ˈ: 156 }
+        })
+        assert.equal(misakiModel.config.decoder_encode_dim, 48)
+        const adaptedPcm = await misakiModel.synthesizePhonemes('həlˈoʊ eɪ aɪ aʊ ɔɪ', {
+          voice: new Float32Array(64).fill(0.1)
+        })
+        assert.ok(adaptedPcm.length > 0 && adaptedPcm.every(Number.isFinite))
       }
 
       // 3. End-to-end synthesize() & synthesizeKokoro() with cached voice, blended voice, auto-load & empty text
@@ -507,7 +543,14 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
       assert.ok(autoRes.audio.length > 0)
 
       await assert.rejects(() => synthesize('Hi', { cacheDir: tmpDir }), MLXError)
-      await assert.rejects(() => synthesize('Hi'), MLXError)
+      const prevHfCache = process.env.HF_HUB_CACHE
+      process.env.HF_HUB_CACHE = v1Dir
+      try {
+        await assert.rejects(() => synthesize('Hi'), MLXError)
+      } finally {
+        if (prevHfCache === undefined) delete process.env.HF_HUB_CACHE
+        else process.env.HF_HUB_CACHE = prevHfCache
+      }
       await assert.rejects(() => synthesize('Hi', { speed: 0 }), MLXError)
       await assert.rejects(() => synthesize('Hi', { modelInstance: {} }), MLXError)
       await assert.rejects(() => loadKokoro('org/missing-kokoro', { revision: 'main', cacheDir: tmpDir }), MLXError)
@@ -533,4 +576,90 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
       fs.rmSync(wDir, { recursive: true, force: true })
     }
   })
+
+  it('matches the exact 534-parameter shape manifest of real Kokoro-82M config.json', () => {
+    const real82mCfg = {
+      dim_in: 64,
+      hidden_dim: 512,
+      max_conv_dim: 512,
+      max_dur: 50,
+      n_layer: 3,
+      n_mels: 80,
+      n_token: 178,
+      style_dim: 128,
+      text_encoder_kernel_size: 5,
+      plbert: {
+        embedding_size: 128,
+        hidden_size: 768,
+        intermediate_size: 2048,
+        max_position_embeddings: 512,
+        num_attention_heads: 12,
+        num_hidden_layers: 12,
+        type_vocab_size: 2
+      },
+      istftnet: {
+        gen_istft_hop_size: 5,
+        gen_istft_n_fft: 20,
+        resblock_dilation_sizes: [[1, 3, 5], [1, 3, 5], [1, 3, 5]],
+        resblock_kernel_sizes: [3, 7, 11],
+        upsample_initial_channel: 512,
+        upsample_kernel_sizes: [20, 12],
+        upsample_rates: [10, 6]
+      }
+    }
+
+    using model82m = new KokoroModel(real82mCfg, { dtype: 'bfloat16' })
+    assert.equal(model82m.config.decoder_encode_dim, 1024)
+
+    const flat = model82m.flattenedParameters({ trainableOnly: false })
+    assert.equal(Object.keys(flat).length, 534)
+
+    // Verify 1024 -> 1024 -> 512 decoder & ISTFTNet vocoder shapes 1:1 against kokoro-v1_0.safetensors
+    assert.deepEqual(flat['decoder.encode.conv1.weightG'].shape, [1024, 1, 1])
+    assert.deepEqual(flat['decoder.encode.conv1.weightV'].shape, [1024, 3, 514])
+    assert.deepEqual(flat['decoder.encode.conv1x1.weightV'].shape, [1024, 1, 514])
+    assert.deepEqual(flat['decoder.encode.conv2.weightV'].shape, [1024, 3, 1024])
+    assert.deepEqual(flat['decoder.decode.0.conv1.weightV'].shape, [1024, 3, 1090])
+    assert.deepEqual(flat['decoder.decode.2.conv2.weightV'].shape, [1024, 3, 1024])
+    assert.deepEqual(flat['decoder.decode.3.pool.weightV'].shape, [1090, 1, 3])
+    assert.deepEqual(flat['decoder.decode.3.conv1.weightV'].shape, [512, 3, 1090])
+    assert.deepEqual(flat['decoder.decode.3.conv1x1.weightV'].shape, [512, 1, 1090])
+    assert.deepEqual(flat['decoder.decode.3.conv2.weightV'].shape, [512, 3, 512])
+    assert.deepEqual(flat['decoder.generator.ups.0.weightV'].shape, [512, 256, 20])
+    assert.deepEqual(flat['decoder.generator.ups.1.weightV'].shape, [256, 128, 12])
+    assert.deepEqual(flat['decoder.generator.conv_post.weightV'].shape, [22, 7, 128])
+  })
+
+  const CACHED_REPOS = [
+    'mlx-community/Kokoro-82M-bf16',
+    'mlx-community/Kokoro-82M-4bit',
+    'mlx-community/Kokoro-82M-6bit',
+    'mlx-community/Kokoro-82M-8bit'
+  ].filter(repo => {
+    try {
+      resolveModelDir(repo)
+      return true
+    } catch {
+      return false
+    }
+  })
+
+  it(
+    'synthesizes finite speech across locally cached Kokoro-82M checkpoints (bf16, 4bit, 6bit, 8bit)',
+    { skip: CACHED_REPOS.length === 0 ? 'No cached Kokoro-82M checkpoints in local HF hub' : false },
+    async () => {
+      for (const repo of CACHED_REPOS) {
+        using realModel = await loadKokoro(repo)
+        const res = await synthesize('Hello Metal.', {
+          modelInstance: realModel,
+          voice: 'af_heart'
+        })
+        assert.equal(res.sampleRate, 24000)
+        assert.ok(res.duration > 0.6 && res.duration < 5.0, `${repo} unexpected duration ${res.duration}s`)
+        assert.ok(res.audio.every(Number.isFinite), `${repo} produced non-finite samples`)
+        const db = rmsDb(res.audio)
+        assert.ok(db > -45 && db < -5, `${repo} unexpected RMS energy ${db} dB`)
+      }
+    }
+  )
 })
