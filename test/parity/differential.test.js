@@ -19,7 +19,7 @@ import { randomSeed } from 'mlx-core/random'
 import { QuantizedEmbedding, QuantizedLinear } from 'mlx-nn'
 import { loadWeights } from 'mlx-nn/io'
 import { clearMelFilterCache, logMelSpectrogram, melFilters } from 'mlx-audio'
-import { Whisper } from 'mlx-stt'
+import { Moonshine, Whisper } from 'mlx-stt'
 import {
   AdaIN1d,
   BiLSTM,
@@ -43,6 +43,20 @@ const PARITY_WHISPER_CFG = Object.freeze({
   n_text_state: 64,
   n_text_head: 4,
   n_text_layer: 2
+})
+
+const PARITY_MOONSHINE_CFG = Object.freeze({
+  vocab_size: 320,
+  hidden_size: 64,
+  intermediate_size: 128,
+  encoder_num_hidden_layers: 2,
+  decoder_num_hidden_layers: 2,
+  encoder_num_attention_heads: 4,
+  decoder_num_attention_heads: 4,
+  partial_rotary_factor: 0.75,
+  encoder_hidden_act: 'gelu',
+  decoder_hidden_act: 'silu',
+  max_position_embeddings: 64
 })
 
 function findPythonWithMlx () {
@@ -258,6 +272,54 @@ describe('Python mlx / NumPy Differential Parity (Mel DSP + Whisper FP32 & 4-bit
       using yIstft = istftSynthesis(t['tts_io.istft.mag'], t['tts_io.istft.phase'], { nFft: 20, hopLength: 5 })
       report.ISTFTNetIrfftSynthesis = maxAbsErr(yIstft, t['tts_io.istft.out'])
       assert.ok(report.ISTFTNetIrfftSynthesis <= 1e-5, `ISTFTNetIrfftSynthesis maxAbsErr=${report.ISTFTNetIrfftSynthesis}`)
+    }
+  })
+
+  it('matches Python mlx Moonshine Conv1d Stem, Partial RoPE Encoder/Decoder & KVCache (FP32 & 4-bit Quantized)', async () => {
+    const t = bundle.tensors
+
+    {
+      using moonFp32 = new Moonshine(PARITY_MOONSHINE_CFG)
+      await loadWeights(moonFp32, extractPrefixedWeights(t, 'moon_fp32_weights'), { strict: true })
+
+      using xa = moonFp32.encode(t['moonshine.wave_input'])
+      using fullLogits = moonFp32.decode(t['moonshine.tokens_input'], xa)
+      using cachedLogits = runCachedDecodeJs(moonFp32, xa, t['moonshine.tokens_input'])
+
+      report.MoonshineFp32Encoder = maxAbsErr(xa, t['moonshine_fp32.xa'])
+      report.MoonshineFp32FullLogits = maxAbsErr(fullLogits, t['moonshine_fp32.logits'])
+      report.MoonshineFp32CachedLogits = maxAbsErr(cachedLogits, t['moonshine_fp32.cached_logits'])
+
+      assert.ok(report.MoonshineFp32Encoder <= 1e-4, `MoonshineFp32Encoder maxAbsErr=${report.MoonshineFp32Encoder}`)
+      assert.ok(report.MoonshineFp32FullLogits <= 1e-4, `MoonshineFp32FullLogits maxAbsErr=${report.MoonshineFp32FullLogits}`)
+      assert.ok(report.MoonshineFp32CachedLogits <= 1e-4, `MoonshineFp32CachedLogits maxAbsErr=${report.MoonshineFp32CachedLogits}`)
+    }
+
+    {
+      using moonQ4 = new Moonshine({
+        ...PARITY_MOONSHINE_CFG,
+        quantization: { group_size: 32, bits: 4 }
+      })
+      await loadWeights(moonQ4, extractPrefixedWeights(t, 'moon_q4_weights'), {
+        strict: true,
+        quantization: { groupSize: 32, bits: 4, mode: 'affine' }
+      })
+
+      assert.ok(moonQ4.decoder.embed_tokens instanceof QuantizedEmbedding)
+      assert.ok(moonQ4.encoder.layers[0].self_attn.q_proj instanceof QuantizedLinear)
+      assert.ok(moonQ4.decoder.layers[0].mlp.gate_proj instanceof QuantizedLinear)
+
+      using xaQ4 = moonQ4.encode(t['moonshine.wave_input'])
+      using fullLogitsQ4 = moonQ4.decode(t['moonshine.tokens_input'], xaQ4)
+      using cachedLogitsQ4 = runCachedDecodeJs(moonQ4, xaQ4, t['moonshine.tokens_input'])
+
+      report.MoonshineQ4Encoder = maxAbsErr(xaQ4, t['moonshine_q4.xa'])
+      report.MoonshineQ4FullLogits = maxAbsErr(fullLogitsQ4, t['moonshine_q4.logits'])
+      report.MoonshineQ4CachedLogits = maxAbsErr(cachedLogitsQ4, t['moonshine_q4.cached_logits'])
+
+      assert.ok(report.MoonshineQ4Encoder <= 1e-4, `MoonshineQ4Encoder maxAbsErr=${report.MoonshineQ4Encoder}`)
+      assert.ok(report.MoonshineQ4FullLogits <= 1e-3, `MoonshineQ4FullLogits maxAbsErr=${report.MoonshineQ4FullLogits}`)
+      assert.ok(report.MoonshineQ4CachedLogits <= 1e-3, `MoonshineQ4CachedLogits maxAbsErr=${report.MoonshineQ4CachedLogits}`)
     }
   })
 })

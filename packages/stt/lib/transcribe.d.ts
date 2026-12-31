@@ -2,6 +2,7 @@ import type { MLXArray } from 'mlx-core'
 import type { ExecFileImpl } from 'mlx-audio'
 import type { VadOptions } from 'mlx-vad'
 import type { TranscriptionOutputFormat, TranscriptionResult } from './format.js'
+import type { LoadMoonshineOptions, Moonshine } from './moonshine.js'
 import type { WhisperTokenizer } from './tokenizer.js'
 import type { LoadWhisperOptions, Whisper } from './whisper.js'
 
@@ -14,11 +15,11 @@ export interface LanguageDetectionResult {
 export interface TranscribeOptions {
   /** Local directory or Hugging Face repo ID (`'mlx-community/whisper-large-v3-turbo'` default). */
   model?: string
-  /** Pre-loaded reusable `Whisper` instance (caller retains ownership and disposal when supplied). */
-  modelInstance?: Whisper | null
-  /** Options forwarded to `loadWhisper()` when `modelInstance` is not provided. */
-  loadOptions?: LoadWhisperOptions
-  /** Explicit Whisper language code or name (`'en'`, `'german'`, etc.), or `null` for automatic detection. */
+  /** Pre-loaded reusable `Whisper` or `Moonshine` instance (caller retains ownership and disposal when supplied). */
+  modelInstance?: Whisper | Moonshine | null
+  /** Options forwarded to `loadModel()` (`loadWhisper()` / `loadMoonshine()`) when `modelInstance` is not provided. */
+  loadOptions?: LoadWhisperOptions & LoadMoonshineOptions
+  /** Explicit language code or name (`'en'`, `'german'`, etc.), or `null` for automatic detection. */
   language?: string | null
   /** Whisper task: `'transcribe'` (default) or `'translate'` (to English). */
   task?: 'transcribe' | 'translate'
@@ -36,8 +37,10 @@ export interface TranscribeOptions {
   logprobThreshold?: number | null
   /** Silence early-exit `no_speech_prob` threshold (`0.6` default, or `null` to disable). */
   noSpeechThreshold?: number | null
-  /** Maximum generated tokens per 30 s window (`224` default). */
+  /** Maximum generated tokens per window (`224` default). */
   maxTokens?: number
+  /** Moonshine hallucination-safe token budget per second of audio (`7` default). */
+  maxTokensPerSec?: number
   /** Optional conditioning prompt text prepended via `<|startofprev|>`. */
   initialPrompt?: string | null
   /** Optional formatted string output (`'txt' | 'srt' | 'vtt' | 'json'`), or `null` for structured object. */
@@ -46,8 +49,11 @@ export interface TranscribeOptions {
   execFileImpl?: ExecFileImpl
 }
 
-/** Alias for `loadWhisper()`. */
-export declare const loadModel: typeof import('./whisper.js').loadWhisper
+/** Auto-dispatches `config.json` `model_type` (`"moonshine"` -> `loadMoonshine`, default `"whisper"` -> `loadWhisper`). */
+export declare function loadModel (
+  repoOrPath: string,
+  options?: LoadWhisperOptions & LoadMoonshineOptions
+): Promise<Whisper | Moonshine>
 
 /** Computes the UTF-8 zlib compression ratio (`rawBytes / deflatedBytes`) used by Whisper hallucination guards. */
 export declare function compressionRatio (text: string): number

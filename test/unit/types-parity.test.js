@@ -38,6 +38,7 @@ const WORKSPACES = [
     entrypoints: [
       ['mlx-stt', 'index.d.ts'],
       ['mlx-stt/whisper', 'lib/whisper.d.ts'],
+      ['mlx-stt/moonshine', 'lib/moonshine.d.ts'],
       ['mlx-stt/tokenizer', 'lib/tokenizer.d.ts'],
       ['mlx-stt/format', 'lib/format.d.ts']
     ],

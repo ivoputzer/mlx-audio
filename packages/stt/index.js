@@ -21,6 +21,25 @@ export {
 } from './lib/whisper.js'
 
 export {
+  MOONSHINE_SAMPLE_RATE,
+  MIN_MOONSHINE_SAMPLES,
+  normalizeMoonshineConfig,
+  sanitizeMoonshineWeights,
+  MoonshineTokenizer,
+  MoonshineDecoderCache,
+  AudioPreprocessor,
+  MoonshineAttention,
+  MoonshineMLP,
+  MoonshineEncoderLayer,
+  MoonshineDecoderLayer,
+  MoonshineEncoder,
+  MoonshineDecoder,
+  Moonshine,
+  loadMoonshine,
+  transcribeMoonshine
+} from './lib/moonshine.js'
+
+export {
   formatTimestamp,
   formatTxt,
   formatSrt,

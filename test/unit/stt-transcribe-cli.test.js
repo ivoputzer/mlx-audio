@@ -135,7 +135,8 @@ describe('mlx-stt subtitle formatters, language detector, transcribe() & CLI', (
   })
 
   it('formats timestamps and TXT / SRT / VTT / JSON outputs with full validation', () => {
-    assert.equal(loadModel, loadWhisper)
+    assert.equal(typeof loadModel, 'function')
+    assert.equal(typeof loadWhisper, 'function')
     assert.equal(formatSubpath.formatTimestamp, formatTimestamp)
     assert.equal(formatSubpath.formatTxt, formatTxt)
     assert.equal(formatSubpath.formatSrt, formatSrt)

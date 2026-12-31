@@ -179,6 +179,163 @@ class RefWhisper(nn.Module):
         self.decoder = RefTextDecoder(n_vocab, n_text_ctx, n_state, n_head, n_layer)
 
 
+class RefMoonshineAudioPreprocessor(nn.Module):
+    def __init__(self, hidden_size):
+        super().__init__()
+        self.conv1 = nn.Conv1d(1, hidden_size, kernel_size=127, stride=64, bias=False)
+        self.groupnorm = nn.GroupNorm(1, hidden_size, eps=1e-5, pytorch_compatible=True)
+        self.conv2 = nn.Conv1d(hidden_size, 2 * hidden_size, kernel_size=7, stride=3, bias=True)
+        self.conv3 = nn.Conv1d(2 * hidden_size, hidden_size, kernel_size=3, stride=2, bias=True)
+
+    def __call__(self, x):
+        h = mx.tanh(self.conv1(x))
+        h = self.groupnorm(h)
+        h = nn.gelu(self.conv2(h))
+        return nn.gelu(self.conv3(h))
+
+
+class RefMoonshineAttention(nn.Module):
+    def __init__(self, dims, num_heads, rotary_dim=None):
+        super().__init__()
+        self.num_heads = num_heads
+        self.head_dim = dims // num_heads
+        self.q_proj = nn.Linear(dims, dims, bias=False)
+        self.k_proj = nn.Linear(dims, dims, bias=False)
+        self.v_proj = nn.Linear(dims, dims, bias=False)
+        self.o_proj = nn.Linear(dims, dims, bias=False)
+        self.rope = nn.RoPE(rotary_dim, traditional=False, base=10000.0) if rotary_dim is not None else None
+
+    def __call__(self, x, xa=None, mask=None, kv_cache=None):
+        B, Lq, D = x.shape
+        offset = kv_cache[0].shape[2] if (xa is None and kv_cache is not None) else 0
+        q = self.q_proj(x).reshape(B, Lq, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+
+        if xa is None:
+            if self.rope is not None:
+                q = self.rope(q, offset=offset)
+            k = self.k_proj(x).reshape(B, Lq, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+            v = self.v_proj(x).reshape(B, Lq, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+            if self.rope is not None:
+                k = self.rope(k, offset=offset)
+            if kv_cache is not None:
+                k = mx.concatenate([kv_cache[0], k], axis=2)
+                v = mx.concatenate([kv_cache[1], v], axis=2)
+            next_cache = (k, v)
+        else:
+            if kv_cache is not None:
+                k, v = kv_cache
+            else:
+                Lk = xa.shape[1]
+                k = self.k_proj(xa).reshape(B, Lk, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+                v = self.v_proj(xa).reshape(B, Lk, self.num_heads, self.head_dim).transpose(0, 2, 1, 3)
+            next_cache = (k, v)
+
+        attn = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.head_dim ** -0.5, mask=mask)
+        out = attn.transpose(0, 2, 1, 3).reshape(B, Lq, D)
+        return self.o_proj(out), next_cache
+
+
+class RefMoonshineMLP(nn.Module):
+    def __init__(self, dims, intermediate_size, gated=False):
+        super().__init__()
+        self.gated = gated
+        if gated:
+            self.gate_proj = nn.Linear(dims, intermediate_size, bias=True)
+            self.up_proj = nn.Linear(dims, intermediate_size, bias=True)
+            self.down_proj = nn.Linear(intermediate_size, dims, bias=True)
+        else:
+            self.fc1 = nn.Linear(dims, intermediate_size, bias=True)
+            self.fc2 = nn.Linear(intermediate_size, dims, bias=True)
+
+    def __call__(self, x):
+        if self.gated:
+            return self.down_proj(nn.silu(self.gate_proj(x)) * self.up_proj(x))
+        return self.fc2(nn.gelu(self.fc1(x)))
+
+
+class RefMoonshineEncoderLayer(nn.Module):
+    def __init__(self, dims, num_heads, intermediate_size, rotary_dim):
+        super().__init__()
+        self.input_layernorm = nn.LayerNorm(dims, eps=1e-5, affine=True, bias=False)
+        self.self_attn = RefMoonshineAttention(dims, num_heads, rotary_dim=rotary_dim)
+        self.post_attention_layernorm = nn.LayerNorm(dims, eps=1e-5, affine=True, bias=False)
+        self.mlp = RefMoonshineMLP(dims, intermediate_size, gated=False)
+
+    def __call__(self, x):
+        a_out, _ = self.self_attn(self.input_layernorm(x))
+        h = x + a_out
+        return h + self.mlp(self.post_attention_layernorm(h))
+
+
+class RefMoonshineDecoderLayer(nn.Module):
+    def __init__(self, dims, num_heads, intermediate_size, rotary_dim):
+        super().__init__()
+        self.input_layernorm = nn.LayerNorm(dims, eps=1e-5, affine=True, bias=False)
+        self.self_attn = RefMoonshineAttention(dims, num_heads, rotary_dim=rotary_dim)
+        self.post_attention_layernorm = nn.LayerNorm(dims, eps=1e-5, affine=True, bias=False)
+        self.encoder_attn = RefMoonshineAttention(dims, num_heads, rotary_dim=None)
+        self.final_layernorm = nn.LayerNorm(dims, eps=1e-5, affine=True, bias=False)
+        self.mlp = RefMoonshineMLP(dims, intermediate_size, gated=True)
+
+    def __call__(self, x, xa, mask=None, self_kv=None, cross_kv=None):
+        s_out, next_self = self.self_attn(self.input_layernorm(x), mask=mask, kv_cache=self_kv)
+        h = x + s_out
+        c_out, next_cross = self.encoder_attn(self.post_attention_layernorm(h), xa=xa, kv_cache=cross_kv)
+        h = h + c_out
+        return h + self.mlp(self.final_layernorm(h)), next_self, next_cross
+
+
+class RefMoonshineEncoder(nn.Module):
+    def __init__(self, hidden_size, num_heads, intermediate_size, num_layers, rotary_dim):
+        super().__init__()
+        self.preprocessor = RefMoonshineAudioPreprocessor(hidden_size)
+        self.layers = [
+            RefMoonshineEncoderLayer(hidden_size, num_heads, intermediate_size, rotary_dim)
+            for _ in range(num_layers)
+        ]
+        self.layer_norm = nn.LayerNorm(hidden_size, eps=1e-5, affine=True, bias=False)
+
+    def __call__(self, x):
+        h = self.preprocessor(x)
+        for layer in self.layers:
+            h = layer(h)
+        return self.layer_norm(h)
+
+
+class RefMoonshineDecoder(nn.Module):
+    def __init__(self, vocab_size, hidden_size, num_heads, intermediate_size, num_layers, rotary_dim):
+        super().__init__()
+        self.embed_tokens = nn.Embedding(vocab_size, hidden_size)
+        self.layers = [
+            RefMoonshineDecoderLayer(hidden_size, num_heads, intermediate_size, rotary_dim)
+            for _ in range(num_layers)
+        ]
+        self.norm = nn.LayerNorm(hidden_size, eps=1e-5, affine=True, bias=False)
+
+    def __call__(self, tokens, xa, self_kvs=None, cross_kvs=None):
+        offset = self_kvs[0][0].shape[2] if self_kvs is not None and self_kvs[0] is not None else 0
+        seq_len = tokens.shape[1]
+        h = self.embed_tokens(tokens)
+        mask = "causal" if (seq_len > 1 and offset == 0) else None
+        next_self = []
+        next_cross = []
+        for idx, layer in enumerate(self.layers):
+            skv = self_kvs[idx] if self_kvs is not None else None
+            ckv = cross_kvs[idx] if cross_kvs is not None else None
+            h, ns, nc = layer(h, xa, mask=mask, self_kv=skv, cross_kv=ckv)
+            next_self.append(ns)
+            next_cross.append(nc)
+        h = self.norm(h)
+        return self.embed_tokens.as_linear(h), next_self, next_cross
+
+
+class RefMoonshine(nn.Module):
+    def __init__(self, vocab_size=320, hidden_size=64, num_heads=4, intermediate_size=128, num_layers=2, rotary_dim=12):
+        super().__init__()
+        self.encoder = RefMoonshineEncoder(hidden_size, num_heads, intermediate_size, num_layers, rotary_dim)
+        self.decoder = RefMoonshineDecoder(vocab_size, hidden_size, num_heads, intermediate_size, num_layers, rotary_dim)
+
+
 def flatten_tree(prefix, obj, out):
     if isinstance(obj, mx.array):
         out[prefix] = obj
@@ -394,6 +551,58 @@ def main():
 
     # 4. Kokoro-82M / ISTFTNet vocoder & recurrent layer parity fixtures
     tensors.update(build_tts_parity_fixtures())
+
+    # 5. Moonshine raw-waveform Conv1d stem + partial RoPE encoder/decoder (FP32 & 4-bit quantized)
+    moon_wave = mx.random.normal((1, 4096, 1))
+    moon_tokens = mx.array([[1, 14, 27, 63, 102, 2]], dtype=mx.int32)
+
+    moon_fp32 = RefMoonshine(
+        vocab_size=320,
+        hidden_size=64,
+        num_heads=4,
+        intermediate_size=128,
+        num_layers=2,
+        rotary_dim=12,
+    )
+    moon_fp32.eval()
+
+    moon_xa_fp32 = moon_fp32.encoder(moon_wave)
+    moon_logits_fp32, _, _ = moon_fp32.decoder(moon_tokens, moon_xa_fp32)
+    moon_cached_fp32 = run_cached_steps(moon_fp32, moon_xa_fp32, moon_tokens)
+
+    tensors["moonshine.wave_input"] = moon_wave
+    tensors["moonshine.tokens_input"] = moon_tokens
+    tensors["moonshine_fp32.xa"] = moon_xa_fp32
+    tensors["moonshine_fp32.logits"] = moon_logits_fp32
+    tensors["moonshine_fp32.cached_logits"] = moon_cached_fp32
+
+    moon_fp32_params = {}
+    flatten_tree("moon_fp32_weights", moon_fp32.parameters(), moon_fp32_params)
+    tensors.update(moon_fp32_params)
+
+    moon_q4 = RefMoonshine(
+        vocab_size=320,
+        hidden_size=64,
+        num_heads=4,
+        intermediate_size=128,
+        num_layers=2,
+        rotary_dim=12,
+    )
+    moon_q4.update(moon_fp32.parameters())
+    nn.quantize(moon_q4, group_size=32, bits=4)
+    moon_q4.eval()
+
+    moon_xa_q4 = moon_q4.encoder(moon_wave)
+    moon_logits_q4, _, _ = moon_q4.decoder(moon_tokens, moon_xa_q4)
+    moon_cached_q4 = run_cached_steps(moon_q4, moon_xa_q4, moon_tokens)
+
+    tensors["moonshine_q4.xa"] = moon_xa_q4
+    tensors["moonshine_q4.logits"] = moon_logits_q4
+    tensors["moonshine_q4.cached_logits"] = moon_cached_q4
+
+    moon_q4_params = {}
+    flatten_tree("moon_q4_weights", moon_q4.parameters(), moon_q4_params)
+    tensors.update(moon_q4_params)
 
     mx.eval(*tensors.values())
     mx.save_safetensors(out_path, tensors)

@@ -1,7 +1,7 @@
 {
   "name": "mlx-stt",
   "version": "0.1.0",
-  "description": "Apple Silicon Whisper speech-to-text engine (FP16, 8-bit & 4-bit quantized), byte-level BPE tokenizer, subtitle formatters, and CLI built on mlx-core and mlx-nn.",
+  "description": "Apple Silicon speech-to-text engine (Whisper & Moonshine, FP16/8-bit/4-bit quantized), tokenizers, subtitle formatters, and CLI built on mlx-core and mlx-nn.",
   "license": "MIT",
   "author": "Ivo von Putzer Reibegg",
   "type": "module",
@@ -36,6 +36,10 @@
     "./whisper": {
       "types": "./lib/whisper.d.ts",
       "default": "./lib/whisper.js"
+    },
+    "./moonshine": {
+      "types": "./lib/moonshine.d.ts",
+      "default": "./lib/moonshine.js"
     },
     "./tokenizer": {
       "types": "./lib/tokenizer.d.ts",

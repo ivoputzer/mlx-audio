@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import zlib from 'node:zlib'
 import {
   ERR_CODES,
@@ -8,9 +10,11 @@ import {
   slice,
   tidy
 } from 'mlx-core'
+import { resolveModelDir } from 'mlx-nn/io'
 import { loadAudio, logMelSpectrogram, padOrTrim } from 'mlx-audio'
 import { chunkAudioForStt } from 'mlx-vad'
 import { formatTranscription } from './format.js'
+import { Moonshine, loadMoonshine, transcribeMoonshine } from './moonshine.js'
 import { WhisperTokenizer, resolveLanguageCode } from './tokenizer.js'
 import { Whisper, loadWhisper } from './whisper.js'
 
@@ -20,14 +24,52 @@ const DEFAULT_TEMPERATURES = Object.freeze([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
 const HOP_LENGTH = 160
 const SAMPLE_RATE = 16000
 
-export const loadModel = loadWhisper
-
 function isPlainObject (value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return false
   }
   const proto = Object.getPrototypeOf(value)
   return proto === Object.prototype || proto === null
+}
+
+function detectModelTypeFromDir (repoOrPath, options) {
+  const resolveOpts = {}
+  if (options.revision !== undefined) resolveOpts.revision = options.revision
+  if (options.cacheDir !== undefined) resolveOpts.cacheDir = options.cacheDir
+
+  const modelDir = resolveModelDir(repoOrPath, resolveOpts)
+  const configPath = path.join(modelDir, 'config.json')
+  if (!fs.existsSync(configPath)) {
+    throw new MLXError(ERR_CODES.IO, `loadModel() missing config.json in "${modelDir}"`)
+  }
+
+  let rawConfig
+  try {
+    rawConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+  } catch (err) {
+    throw new MLXError(
+      ERR_CODES.IO,
+      `loadModel() failed to parse "${configPath}": ${err.message}`,
+      { cause: err }
+    )
+  }
+
+  const modelType = typeof rawConfig?.model_type === 'string'
+    ? rawConfig.model_type.toLowerCase()
+    : ''
+  const isMoonshineArch = Array.isArray(rawConfig?.architectures) &&
+    rawConfig.architectures.some(a => typeof a === 'string' && a.toLowerCase().includes('moonshine'))
+  return modelType === 'moonshine' || isMoonshineArch ? 'moonshine' : 'whisper'
+}
+
+export async function loadModel (repoOrPath, options = {}) {
+  if (!isPlainObject(options)) {
+    throw new MLXError(ERR_CODES.INVALID_ARG, 'loadModel() options must be a plain object')
+  }
+  const arch = detectModelTypeFromDir(repoOrPath, options)
+  return arch === 'moonshine'
+    ? loadMoonshine(repoOrPath, options)
+    : loadWhisper(repoOrPath, options)
 }
 
 export function compressionRatio (text) {
@@ -579,15 +621,27 @@ export async function transcribe (audioOrPath, options = {}) {
   const providedInstance = options.modelInstance === undefined || options.modelInstance === null
     ? null
     : options.modelInstance
-  if (providedInstance !== null && !(providedInstance instanceof Whisper)) {
-    throw new MLXError(ERR_CODES.INVALID_ARG, 'transcribe() modelInstance must be a Whisper instance')
+  if (
+    providedInstance !== null &&
+    !(providedInstance instanceof Whisper) &&
+    !(providedInstance instanceof Moonshine)
+  ) {
+    throw new MLXError(ERR_CODES.INVALID_ARG, 'transcribe() modelInstance must be a Whisper or Moonshine instance')
   }
 
   const modelRepoOrPath = options.model === undefined ? DEFAULT_MODEL : options.model
   const ownsModel = providedInstance === null
-  const whisper = ownsModel ? await loadWhisper(modelRepoOrPath, options.loadOptions ?? {}) : providedInstance
+  const sttModel = ownsModel ? await loadModel(modelRepoOrPath, options.loadOptions ?? {}) : providedInstance
 
   try {
+    if (sttModel instanceof Moonshine) {
+      return await transcribeMoonshine(audio.samples, {
+        ...options,
+        modelInstance: sttModel
+      })
+    }
+
+    const whisper = sttModel
     const tokenizer = whisper.tokenizer
     let resolvedLanguage = 'en'
     if (whisper.isMultilingual) {
@@ -690,7 +744,7 @@ export async function transcribe (audioOrPath, options = {}) {
     return format !== null ? formatTranscription(result, format) : result
   } finally {
     if (ownsModel) {
-      whisper.dispose()
+      sttModel.dispose()
     }
   }
 }
