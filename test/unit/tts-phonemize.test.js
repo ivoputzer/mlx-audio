@@ -221,6 +221,78 @@ describe('mlx-tts Kokoro 178-Symbol IPA Tokenizer, English G2P & Sentence Chunke
     // Non-vocab characters inside direct phonemizeWordByRules call are dropped safely
     assert.equal(phonemizeWordByRules('a1b'), 'ˈæb')
 
+    // Compound silent-e decomposition & expanded technical lexicon
+    assert.equal(phonemize('pipeline'), 'pˈaɪplˌaɪn')
+    assert.equal(phonemizeWordByRules('pipeline'), 'pˈaɪplˌaɪn')
+    assert.equal(phonemizeWordByRules('tapeline'), 'tˈeɪplˌaɪn')
+    assert.equal(phonemizeWordByRules('catline'), 'kˈætlaɪn')
+    assert.equal(phonemizeWordByRules('aline'), 'ˈælaɪn')
+
+    const expectedCompounds = [
+      ['pipeline', 'pˈaɪplˌaɪn'],
+      ['codebase', 'kˈoʊdbˌeɪs'],
+      ['runtime', 'ɹˈʌntˌaɪm'],
+      ['filename', 'fˈaɪlnˌeɪm'],
+      ['timeframe', 'tˈaɪmfɹˌeɪm'],
+      ['whitespace', 'wˈaɪtspˌeɪs'],
+      ['nameplate', 'nˈeɪmplˌeɪt'],
+      ['safeguard', 'sˈeɪfɡˌɑɹd'],
+      ['safetensors', 'sˈeɪftˌɛnsɚz'],
+      ['baseline', 'bˈeɪslˌaɪn'],
+      ['guideline', 'ɡˈaɪdlˌaɪn'],
+      ['sideline', 'sˈaɪdlˌaɪn'],
+      ['timeline', 'tˈaɪmlˌaɪn'],
+      ['lifecycle', 'lˈaɪfsˌaɪkəl'],
+      ['lifestyle', 'lˈaɪfstˌaɪl'],
+      ['livestream', 'lˈaɪvstɹˌim'],
+      ['airport', 'ˈɛɹpˌɔɹt'],
+      ['tapeware', 'tˈeɪpwˌɛɹ'],
+      ['tubework', 'tjˈubwˌɜɹk'],
+      ['notebook', 'nˈoʊtbˌʊk'],
+      ['pacemaker', 'pˈeɪsmˌeɪkɚ'],
+      ['placeholder', 'plˈeɪshˌoʊldɚ']
+    ]
+    for (const [word, expectedIpa] of expectedCompounds) {
+      assert.equal(phonemize(word), expectedIpa, `Unexpected compound IPA for "${word}"`)
+    }
+
+    // Technical & hardware terms in ENGLISH_LEXICON + inflected compounds
+    const techIpa = phonemize(
+      'Apple Silicon macOS Kokoro Whisper Moonshine quantize quantized vocoder phoneme barge duplex latency guidelines livestreaming safeguarded'
+    )
+    assert.ok(techIpa.includes('ˈæpəl'))
+    assert.ok(techIpa.includes('sˈɪlɪkən'))
+    assert.ok(techIpa.includes('mˈækˌoʊˈɛs'))
+    assert.ok(techIpa.includes('kˈoʊkəɹoʊ'))
+    assert.ok(techIpa.includes('wˈɪspɚ'))
+    assert.ok(techIpa.includes('mˈunʃˌaɪn'))
+    assert.ok(techIpa.includes('kwˈɑntˌaɪz'))
+    assert.ok(techIpa.includes('kwˈɑntˌaɪzd'))
+    assert.ok(techIpa.includes('vˈoʊkˌoʊdɚ'))
+    assert.ok(techIpa.includes('fˈoʊnim'))
+    assert.ok(techIpa.includes('bˈɑɹʤ'))
+    assert.ok(techIpa.includes('dˈuplˌɛks'))
+    assert.ok(techIpa.includes('lˈeɪtənsi'))
+    assert.ok(techIpa.includes('ɡˈaɪdlˌaɪnz'))
+    assert.ok(techIpa.includes('lˈaɪvstɹˌimɪŋ'))
+    assert.ok(techIpa.includes('sˈeɪfɡˌɑɹdɪd'))
+    assert.equal(tok.decode(tok.encode(techIpa)), techIpa)
+
+    // Stress normalization & custom-lexicon compound branches (secondary->primary, unstressed->stressed, vowelless, live override, non-compound fallback)
+    assert.equal(phonemize('withholder zorkline inline'), 'wˈɪðhˌoʊldɚ zˈɔɹklaɪn ˈɪnlaɪn')
+    assert.equal(
+      phonemize('livestream secrootline vowellessport', {
+        lexicon: { secroot: 'sˌɛk', vowelless: 'st', port: 'pˌɔɹt', line: 'laɪn' }
+      }),
+      'lˈaɪvstɹˌim sˈɛklˌaɪn stpˌɔɹt'
+    )
+    assert.equal(
+      phonemize('livestream vowellessbook', {
+        lexicon: { live: 'lˈɪv', vowelless: 'st', book: 'bk' }
+      }),
+      'lˈɪvstɹˌim stbk'
+    )
+
     // Validation guards
     assert.throws(() => phonemize('hello', null), MLXError)
     assert.throws(() => phonemize('hello', { lexicon: 'bad' }), MLXError)

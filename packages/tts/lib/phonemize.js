@@ -75,6 +75,8 @@ export const ENGLISH_LEXICON = Object.freeze({
   audio: 'ˈɔdioʊ',
   away: 'əwˈeɪ',
   back: 'bˈæk',
+  barge: 'bˈɑɹʤ',
+  base: 'bˈeɪs',
   be: 'bi',
   because: 'bɪkˈɔz',
   become: 'bɪkˈʌm',
@@ -90,6 +92,7 @@ export const ENGLISH_LEXICON = Object.freeze({
   better: 'bˈɛɾɚ',
   between: 'bɪtwˈin',
   billion: 'bˈɪljən',
+  book: 'bˈʊk',
   both: 'bˈoʊθ',
   build: 'bˈɪld',
   built: 'bˈɪlt',
@@ -109,6 +112,8 @@ export const ENGLISH_LEXICON = Object.freeze({
   choir: 'kwˈaɪɚ',
   city: 'sˈɪɾi',
   close: 'klˈoʊz',
+  code: 'kˈoʊd',
+  codebase: 'kˈoʊdbˌeɪs',
   come: 'kˈʌm',
   computer: 'kəmpjˈuɾɚ',
   could: 'kʊd',
@@ -116,6 +121,7 @@ export const ENGLISH_LEXICON = Object.freeze({
   country: 'kˈʌntɹi',
   course: 'kˈɔɹs',
   create: 'kɹiˈeɪt',
+  cycle: 'sˈaɪkəl',
   data: 'dˈeɪɾə',
   day: 'dˈeɪ',
   did: 'dɪd',
@@ -128,6 +134,7 @@ export const ENGLISH_LEXICON = Object.freeze({
   done: 'dˈʌn',
   door: 'dˈɔɹ',
   down: 'dˈaʊn',
+  duplex: 'dˈuplˌɛks',
   during: 'dˈʊɹɪŋ',
   each: 'ˈiʧ',
   early: 'ˈɜɹli',
@@ -155,6 +162,8 @@ export const ENGLISH_LEXICON = Object.freeze({
   fifteen: 'fˌɪftˈin',
   fifth: 'fˈɪfθ',
   fifty: 'fˈɪfti',
+  file: 'fˈaɪl',
+  filename: 'fˈaɪlnˌeɪm',
   find: 'fˈaɪnd',
   first: 'fˈɜɹst',
   five: 'fˈaɪv',
@@ -164,6 +173,7 @@ export const ENGLISH_LEXICON = Object.freeze({
   found: 'fˈaʊnd',
   four: 'fˈɔɹ',
   fourteen: 'fˌɔɹtˈin',
+  frame: 'fɹˈeɪm',
   friend: 'fɹˈɛnd',
   from: 'fɹʌm',
   full: 'fˈʊl',
@@ -174,6 +184,8 @@ export const ENGLISH_LEXICON = Object.freeze({
   government: 'ɡˈʌvɚnmənt',
   great: 'ɡɹˈeɪt',
   group: 'ɡɹˈup',
+  guard: 'ɡˈɑɹd',
+  guide: 'ɡˈaɪd',
   had: 'hæd',
   half: 'hˈæf',
   hand: 'hˈænd',
@@ -193,6 +205,8 @@ export const ENGLISH_LEXICON = Object.freeze({
   high: 'hˈaɪ',
   him: 'hɪm',
   his: 'hɪz',
+  hold: 'hˈoʊld',
+  holder: 'hˈoʊldɚ',
   home: 'hˈoʊm',
   hour: 'ˈaʊɚ',
   house: 'hˈaʊs',
@@ -220,6 +234,7 @@ export const ENGLISH_LEXICON = Object.freeze({
   language: 'lˈæŋɡwɪʤ',
   large: 'lˈɑɹʤ',
   last: 'lˈæst',
+  latency: 'lˈeɪtənsi',
   laugh: 'lˈæf',
   learn: 'lˈɜɹn',
   leave: 'lˈiv',
@@ -237,8 +252,10 @@ export const ENGLISH_LEXICON = Object.freeze({
   look: 'lˈʊk',
   love: 'lˈʌv',
   machine: 'məʃˈin',
+  macos: 'mˈækˌoʊˈɛs',
   made: 'mˈeɪd',
   make: 'mˈeɪk',
+  maker: 'mˈeɪkɚ',
   man: 'mˈæn',
   many: 'mˈɛni',
   may: 'mˈeɪ',
@@ -257,6 +274,7 @@ export const ENGLISH_LEXICON = Object.freeze({
   mlx: 'ˌɛmˌɛlˈɛks',
   model: 'mˈɑdəl',
   money: 'mˈʌni',
+  moonshine: 'mˈunʃˌaɪn',
   more: 'mˈɔɹ',
   morning: 'mˈɔɹnɪŋ',
   most: 'mˈoʊst',
@@ -302,13 +320,20 @@ export const ENGLISH_LEXICON = Object.freeze({
   people: 'pˈipəl',
   percent: 'pɚsˈɛnt',
   person: 'pˈɜɹsən',
+  phoneme: 'fˈoʊnim',
+  pipe: 'pˈaɪp',
+  pipeline: 'pˈaɪplˌaɪn',
   place: 'plˈeɪs',
+  plate: 'plˈeɪt',
   play: 'plˈeɪ',
   point: 'pˈɔɪnt',
+  port: 'pˈɔɹt',
   power: 'pˈaʊɚ',
   professor: 'pɹəfˈɛsɚ',
   put: 'pˈʊt',
   python: 'pˈaɪθɑn',
+  quantize: 'kwˈɑntˌaɪz',
+  quantized: 'kwˈɑntˌaɪzd',
   question: 'kwˈɛsʧən',
   queue: 'kjˈu',
   quick: 'kwˈɪk',
@@ -319,6 +344,10 @@ export const ENGLISH_LEXICON = Object.freeze({
   right: 'ɹˈaɪt',
   room: 'ɹˈum',
   run: 'ɹˈʌn',
+  runtime: 'ɹˈʌntˌaɪm',
+  safe: 'sˈeɪf',
+  safetensor: 'sˈeɪftˌɛnsɚ',
+  safetensors: 'sˈeɪftˌɛnsɚz',
   said: 'sˈɛd',
   saint: 'sˈeɪnt',
   same: 'sˈeɪm',
@@ -336,6 +365,7 @@ export const ENGLISH_LEXICON = Object.freeze({
   she: 'ʃi',
   should: 'ʃʊd',
   show: 'ʃˈoʊ',
+  side: 'sˈaɪd',
   silicon: 'sˈɪlɪkən',
   since: 'sˈɪns',
   six: 'sˈɪks',
@@ -346,6 +376,7 @@ export const ENGLISH_LEXICON = Object.freeze({
   some: 'sˈʌm',
   something: 'sˈʌmθɪŋ',
   sound: 'sˈaʊnd',
+  space: 'spˈeɪs',
   speak: 'spˈik',
   speech: 'spˈiʧ',
   start: 'stˈɑɹt',
@@ -353,8 +384,10 @@ export const ENGLISH_LEXICON = Object.freeze({
   still: 'stˈɪl',
   stop: 'stˈɑp',
   story: 'stˈɔɹi',
+  stream: 'stɹˈim',
   streaming: 'stɹˈimɪŋ',
   study: 'stˈʌdi',
+  style: 'stˈaɪl',
   such: 'sˈʌʧ',
   sure: 'ʃˈʊɹ',
   synthesis: 'sˈɪnθəsɪs',
@@ -404,9 +437,11 @@ export const ENGLISH_LEXICON = Object.freeze({
   use: 'jˈuz',
   versus: 'vˈɜɹsəs',
   very: 'vˈɛɹi',
+  vocoder: 'vˈoʊkˌoʊdɚ',
   voice: 'vˈɔɪs',
   walk: 'wˈɔk',
   want: 'wˈɑnt',
+  ware: 'wˈɛɹ',
   warm: 'wˈɔɹm',
   was: 'wʌz',
   water: 'wˈɔɾɚ',
@@ -422,6 +457,7 @@ export const ENGLISH_LEXICON = Object.freeze({
   which: 'wˈɪʧ',
   while: 'wˈaɪl',
   whisper: 'wˈɪspɚ',
+  white: 'wˈaɪt',
   who: 'hˈu',
   why: 'wˈaɪ',
   will: 'wɪl',
@@ -716,12 +752,28 @@ const SHORT_VOWEL_MAP = Object.freeze({
   y: 'ɪ'
 })
 
-export function phonemizeWordByRules (rawWord) {
-  const w = rawWord.toLowerCase()
-  if (w.length === 0) return ''
+const COMPOUND_SUFFIXES = Object.freeze([
+  'holder',
+  'maker',
+  'stream',
+  'cycle',
+  'style',
+  'space',
+  'frame',
+  'guard',
+  'plate',
+  'line',
+  'base',
+  'time',
+  'name',
+  'port',
+  'ware',
+  'work',
+  'book'
+])
 
-  // Detect magic silent final -e (CVCe pattern like "rate", "mode", "line", "tube")
-  const hasSilentFinalE = (
+function hasSilentFinalEPattern (w) {
+  return (
     w.length >= 4 &&
     w.endsWith('e') &&
     !w.endsWith('ee') &&
@@ -729,6 +781,45 @@ export function phonemizeWordByRules (rawWord) {
     !isVowelLetter(w[w.length - 2]) &&
     isVowelLetter(w[w.length - 3])
   )
+}
+
+function applyStressMark (ipa, mark) {
+  for (let i = 0; i < ipa.length; i++) {
+    if (IPA_VOWELS.has(ipa[i])) {
+      return `${ipa.slice(0, i)}${mark}${ipa.slice(i)}`
+    }
+  }
+  return ipa
+}
+
+function ensurePrimaryStress (ipa) {
+  if (ipa.includes('ˈ')) return ipa
+  if (ipa.includes('ˌ')) return ipa.replace('ˌ', 'ˈ')
+  return applyStressMark(ipa, 'ˈ')
+}
+
+function toSecondaryStress (ipa) {
+  if (ipa.includes('ˈ')) return ipa.replaceAll('ˈ', 'ˌ')
+  if (ipa.includes('ˌ')) return ipa
+  return applyStressMark(ipa, 'ˌ')
+}
+
+export function phonemizeWordByRules (rawWord) {
+  const w = rawWord.toLowerCase()
+  if (w.length === 0) return ''
+
+  for (let s = 0; s < COMPOUND_SUFFIXES.length; s++) {
+    const suffix = COMPOUND_SUFFIXES[s]
+    if (w.length > suffix.length + 2 && w.endsWith(suffix)) {
+      const prefix = w.slice(0, w.length - suffix.length)
+      if (hasSilentFinalEPattern(prefix)) {
+        return `${ensurePrimaryStress(phonemizeWordByRules(prefix))}${toSecondaryStress(phonemizeWord(suffix, null))}`
+      }
+    }
+  }
+
+  // Detect magic silent final -e (CVCe pattern like "rate", "mode", "line", "tube")
+  const hasSilentFinalE = hasSilentFinalEPattern(w)
   const limit = hasSilentFinalE ? w.length - 1 : w.length
 
   const tokens = []
@@ -893,6 +984,30 @@ function lookupLexiconWord (lower, customLex) {
   return null
 }
 
+function splitCompoundWord (lower, customLex) {
+  for (let i = 0; i < COMPOUND_SUFFIXES.length; i++) {
+    const suffix = COMPOUND_SUFFIXES[i]
+    if (lower.length <= suffix.length + 2 || !lower.endsWith(suffix)) {
+      continue
+    }
+    const prefix = lower.slice(0, lower.length - suffix.length)
+    const isVceStem = hasSilentFinalEPattern(prefix)
+    const lexPrefix = lookupLexiconWord(prefix, customLex)
+    if (!isVceStem && lexPrefix === null) {
+      continue
+    }
+    const useVceLive = prefix === 'live' && (customLex === null || !Object.hasOwn(customLex, 'live'))
+    const prefixIpa = useVceLive ? 'lˈaɪv' : (lexPrefix ?? phonemizeWord(prefix, customLex))
+    const suffixIpa = phonemizeWord(suffix, customLex)
+    return `${ensurePrimaryStress(prefixIpa)}${toSecondaryStress(suffixIpa)}`
+  }
+  return null
+}
+
+function resolveStemWord (stem, customLex) {
+  return lookupLexiconWord(stem, customLex) ?? splitCompoundWord(stem, customLex)
+}
+
 function phonemizeWord (word, customLex) {
   const lower = word.toLowerCase()
   const direct = lookupLexiconWord(lower, customLex)
@@ -907,26 +1022,29 @@ function phonemizeWord (word, customLex) {
   // Morphological stem lookups (-ing, -ed, -es, -s, -ly)
   if (lower.endsWith('ing') && lower.length > 4) {
     const stem = lower.slice(0, -3)
-    const hit = lookupLexiconWord(stem, customLex) ?? lookupLexiconWord(`${stem}e`, customLex)
+    const hit = resolveStemWord(stem, customLex) ?? resolveStemWord(`${stem}e`, customLex)
     if (hit !== null) return `${hit}ɪŋ`
   }
   if (lower.endsWith('ed') && lower.length > 3) {
     const stem = lower.slice(0, -2)
-    const hit = lookupLexiconWord(stem, customLex) ?? lookupLexiconWord(lower.slice(0, -1), customLex)
+    const hit = resolveStemWord(stem, customLex) ?? resolveStemWord(lower.slice(0, -1), customLex)
     if (hit !== null) return appendPastIpa(hit)
   }
   if (lower.endsWith('es') && lower.length > 3) {
-    const hit = lookupLexiconWord(lower.slice(0, -2), customLex) ?? lookupLexiconWord(lower.slice(0, -1), customLex)
+    const hit = resolveStemWord(lower.slice(0, -2), customLex) ?? resolveStemWord(lower.slice(0, -1), customLex)
     if (hit !== null) return appendPluralIpa(hit)
   }
   if (lower.endsWith('s') && !lower.endsWith('ss') && lower.length > 2) {
-    const hit = lookupLexiconWord(lower.slice(0, -1), customLex)
+    const hit = resolveStemWord(lower.slice(0, -1), customLex)
     if (hit !== null) return appendPluralIpa(hit)
   }
   if (lower.endsWith('ly') && lower.length > 4) {
-    const hit = lookupLexiconWord(lower.slice(0, -2), customLex)
+    const hit = resolveStemWord(lower.slice(0, -2), customLex)
     if (hit !== null) return `${hit}li`
   }
+
+  const compound = splitCompoundWord(lower, customLex)
+  if (compound !== null) return compound
 
   return phonemizeWordByRules(lower)
 }
