@@ -73,6 +73,7 @@ jobs:
             "packages/tts"
             "packages/voice"
             "seo/whisper"
+            "seo/moonshine"
             "seo/transcribe"
             "seo/metal-stt"
             "seo/kokoro"

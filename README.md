@@ -17,7 +17,7 @@ Pure-JavaScript Apple Silicon audio DSP, voice activity detection (spectral & st
 
 ## Architecture & Dependency Graph
 
-All internal dependencies form a strict 4-layer acyclic DAG across all 11 live `v0.1.0` workspaces:
+All internal dependencies form a strict 4-layer acyclic DAG across all 12 live `v0.1.0` workspaces:
 
 ```mermaid
 flowchart LR
@@ -34,6 +34,7 @@ flowchart LR
   voice["mlx-voice"]:::live
 
   whisper["mlx-whisper"]:::live
+  moonshine["mlx-moonshine"]:::live
   transcribe["mlx-transcribe"]:::live
   metalStt["metal-stt"]:::live
 
@@ -50,7 +51,7 @@ flowchart LR
 
   vad & stt & tts --> voice
 
-  stt --> whisper & transcribe & metalStt
+  stt --> whisper & moonshine & transcribe & metalStt
   tts --> kokoro & say & metalTts
 ```
 
@@ -62,6 +63,7 @@ flowchart LR
 | [`mlx-vad`](./packages/vad) | `packages/vad` | `0.1.0` | Sub-millisecond Metal spectral + RMS energy VAD, optional stateful neural `SileroVAD` (`16 kHz`/`8 kHz`), 30 s valley chunker, and streaming `VADStream`. |
 | [`mlx-stt`](./packages/stt) | `packages/stt` | `0.1.0` | Apple Silicon Moonshine & Whisper speech-to-text engine (FP16 / 8-bit / 4-bit, cross-attention DTW word timestamps, SRT/VTT/JSON) & `mlx-stt` CLI. |
 | [`mlx-whisper`](./seo/whisper) | `seo/whisper` | `0.1.0` | Whisper-focused facade & `npx mlx-whisper` CLI over `mlx-stt`. |
+| [`mlx-moonshine`](./seo/moonshine) | `seo/moonshine` | `0.1.0` | Moonshine variable-length RoPE STT facade & `npx mlx-moonshine` CLI over `mlx-stt`. |
 | [`mlx-transcribe`](./seo/transcribe) | `seo/transcribe` | `0.1.0` | Ergonomic transcription facade & `npx mlx-transcribe` CLI over `mlx-stt`. |
 | [`metal-stt`](./seo/metal-stt) | `seo/metal-stt` | `0.1.0` | Hardware-branded Apple Metal STT alias & `npx metal-stt` CLI over `mlx-stt`. |
 | [`mlx-tts`](./packages/tts) | `packages/tts` | `0.1.0` | Apple Silicon neural text-to-speech (`Kokoro-82M` StyleTTS2 + ISTFTNet at `24 kHz`, zero-dep English G2P, streaming `AsyncGenerator`) & `mlx-tts` CLI. |
@@ -98,6 +100,7 @@ console.log(srt)
 ```bash
 npx mlx-stt recording.m4a --model mlx-community/whisper-large-v3-turbo --format srt -o recording.srt
 npx mlx-whisper lecture.wav --language en --format vtt -o lecture.vtt
+npx mlx-moonshine clip.wav --format txt
 npx metal-stt memo.caf --no-vad
 npx mlx-tts -v af_heart -o welcome.wav "Welcome to Apple Silicon neural speech!"
 echo "Build succeeded." | npx mlx-say -v af_heart
@@ -107,11 +110,11 @@ echo "Build succeeded." | npx mlx-say -v af_heart
 
 ```bash
 npm run lint          # neostandard ES2026 lint check
-npm test              # 100.00% line, branch & function coverage gate across all 11 workspaces
+npm test              # 100.00% line, branch & function coverage gate across all 12 workspaces
 npm run test:examples # end-to-end audio DSP, VAD & 4-bit Whisper examples (0 B leak)
 npm run fuzz          # seeded yieldx codec, DSP, BPE & VAD fuzz suite (0 B leak)
 npm run test:parity   # differential numerical parity vs Python mlx & NumPy
-npm run pack:check    # tarball payload audit across all 11 workspaces
+npm run pack:check    # tarball payload audit across all 12 workspaces
 ```
 
 ## License

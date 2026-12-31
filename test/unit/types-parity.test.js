@@ -85,6 +85,15 @@ const WORKSPACES = [
     bin: ['mlx-whisper', 'seo/whisper/bin/mlx-whisper.js']
   },
   {
+    dir: 'seo/moonshine',
+    name: 'mlx-moonshine',
+    version: '0.1.0',
+    entrypoints: [
+      ['mlx-moonshine', 'index.d.ts']
+    ],
+    bin: ['mlx-moonshine', 'seo/moonshine/bin/mlx-moonshine.js']
+  },
+  {
     dir: 'seo/transcribe',
     name: 'mlx-transcribe',
     version: '0.1.0',
@@ -131,9 +140,9 @@ const WORKSPACES = [
   }
 ]
 
-describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Parity (All 11 Workspaces)', () => {
-  it('enforces author, MIT license, OIDC repository.directory, files whitelist, and darwin-arm64 engines across all 11 workspaces', () => {
-    assert.equal(WORKSPACES.length, 11)
+describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Parity (All 12 Workspaces)', () => {
+  it('enforces author, MIT license, OIDC repository.directory, files whitelist, and darwin-arm64 engines across all 12 workspaces', () => {
+    assert.equal(WORKSPACES.length, 12)
 
     for (const ws of WORKSPACES) {
       const wsRoot = path.join(ROOT, ws.dir)
@@ -165,8 +174,9 @@ describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Par
     }
   })
 
-  it('verifies runtime exports match .d.ts declarations and blocks unexported internal paths across all 11 workspaces', async () => {
+  it('verifies runtime exports match .d.ts declarations and blocks unexported internal paths across all 12 workspaces', async () => {
     const sttDts = fs.readFileSync(path.join(ROOT, 'packages/stt/index.d.ts'), 'utf8')
+    const moonshineDts = fs.readFileSync(path.join(ROOT, 'packages/stt/lib/moonshine.d.ts'), 'utf8')
     const ttsDts = fs.readFileSync(path.join(ROOT, 'packages/tts/index.d.ts'), 'utf8')
     const kokoroDts = fs.readFileSync(path.join(ROOT, 'packages/tts/lib/kokoro.d.ts'), 'utf8')
 
@@ -187,6 +197,9 @@ describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Par
         if (rawDts.includes("export * from 'mlx-stt'")) {
           effectiveDts += `\n${sttDts}`
         }
+        if (rawDts.includes("export * from 'mlx-stt/moonshine'")) {
+          effectiveDts += `\n${moonshineDts}`
+        }
         if (rawDts.includes("export * from 'mlx-tts'")) {
           effectiveDts += `\n${ttsDts}`
         }
@@ -205,6 +218,7 @@ describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Par
 
     const sttMod = await import('mlx-stt')
     const whisperMod = await import('mlx-whisper')
+    const moonshineMod = await import('mlx-moonshine')
     const transcribeMod = await import('mlx-transcribe')
     const metalSttMod = await import('metal-stt')
     const ttsMod = await import('mlx-tts')
@@ -213,6 +227,9 @@ describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Par
     const metalTtsMod = await import('metal-tts')
 
     assert.equal(whisperMod.Whisper, sttMod.Whisper)
+    assert.equal(moonshineMod.Moonshine, sttMod.Moonshine)
+    assert.equal(moonshineMod.transcribeMoonshine, sttMod.transcribeMoonshine)
+    assert.equal(moonshineMod.transcribe, sttMod.transcribe)
     assert.equal(transcribeMod.transcribe, sttMod.transcribe)
     assert.equal(metalSttMod.transcribe, sttMod.transcribe)
     assert.equal(kokoroMod.synthesizeKokoro, ttsMod.synthesizeKokoro)
@@ -220,7 +237,7 @@ describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Par
     assert.equal(metalTtsMod.synthesize, ttsMod.synthesize)
   })
 
-  it('verifies cd.yml topological publish list matches all 11 workspaces in dependency order', () => {
+  it('verifies cd.yml topological publish list matches all 12 workspaces in dependency order', () => {
     const cdYml = fs.readFileSync(path.join(ROOT, '.github/workflows/cd.yml'), 'utf8')
     const expectedOrder = [
       'packages/audio',
@@ -229,6 +246,7 @@ describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Par
       'packages/tts',
       'packages/voice',
       'seo/whisper',
+      'seo/moonshine',
       'seo/transcribe',
       'seo/metal-stt',
       'seo/kokoro',
@@ -245,7 +263,7 @@ describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Par
     assert.ok(cdYml.includes('--tag draft --provenance --access public'), 'cd.yml must publish prerelease drafts under --tag draft')
   })
 
-  it('executes all 9 CLI bin wrappers (--version and invalid flag non-zero exit)', () => {
+  it('executes all 10 CLI bin wrappers (--version and invalid flag non-zero exit)', () => {
     let binCount = 0
     for (const ws of WORKSPACES) {
       if (!ws.bin) continue
@@ -260,6 +278,6 @@ describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Par
         err => err.status === 1
       )
     }
-    assert.equal(binCount, 9)
+    assert.equal(binCount, 10)
   })
 })

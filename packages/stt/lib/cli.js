@@ -8,13 +8,13 @@ import { transcribe } from './transcribe.js'
 const VERSION = '0.1.0'
 const DEFAULT_MODEL = 'mlx-community/whisper-large-v3-turbo'
 
-function buildHelpText (binName) {
+function buildHelpText (binName, defaultModel) {
   return `Usage: ${binName} <audio-file> [options]
 
-Apple Silicon Metal Whisper speech-to-text CLI (${binName} v${VERSION})
+Apple Silicon Metal speech-to-text CLI (${binName} v${VERSION})
 
 Options:
-  -m, --model <repo-or-path>  Whisper model ID or local path (default: ${DEFAULT_MODEL})
+  -m, --model <repo-or-path>  STT model ID or local path (default: ${defaultModel})
   -l, --language <lang>       Spoken language code or name (auto-detected when omitted)
       --task <task>           "transcribe" or "translate" (default: transcribe)
   -f, --format <fmt>          Output format: txt, srt, vtt, json (default: txt)
@@ -29,6 +29,7 @@ Options:
 
 export async function runCli (argv = process.argv.slice(2), io = {}, config = {}) {
   const binName = config.binName ?? 'mlx-stt'
+  const defaultModel = config.defaultModel ?? DEFAULT_MODEL
   const transcribeFn = config.transcribeImpl ?? transcribe
   const stdout = io.stdout ?? (msg => process.stdout.write(msg))
   const stderr = io.stderr ?? (msg => process.stderr.write(msg))
@@ -55,14 +56,14 @@ export async function runCli (argv = process.argv.slice(2), io = {}, config = {}
       }
     })
   } catch (err) {
-    stderr(`${binName}: ${err.message}\n\n${buildHelpText(binName)}`)
+    stderr(`${binName}: ${err.message}\n\n${buildHelpText(binName, defaultModel)}`)
     return 1
   }
 
   const { values, positionals } = parsed
 
   if (values.help) {
-    stdout(buildHelpText(binName))
+    stdout(buildHelpText(binName, defaultModel))
     return 0
   }
 
@@ -72,7 +73,7 @@ export async function runCli (argv = process.argv.slice(2), io = {}, config = {}
   }
 
   if (positionals.length !== 1) {
-    stderr(`${binName}: expected exactly 1 <audio-file> argument, received ${positionals.length}\n\n${buildHelpText(binName)}`)
+    stderr(`${binName}: expected exactly 1 <audio-file> argument, received ${positionals.length}\n\n${buildHelpText(binName, defaultModel)}`)
     return 1
   }
 
@@ -96,7 +97,7 @@ export async function runCli (argv = process.argv.slice(2), io = {}, config = {}
 
   try {
     const res = await transcribeFn(inputPath, {
-      model: values.model ?? DEFAULT_MODEL,
+      model: values.model ?? defaultModel,
       language: values.language ?? null,
       task: values.task ?? 'transcribe',
       vad: values.vad,

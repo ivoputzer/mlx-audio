@@ -23,6 +23,7 @@ export {
 export {
   MOONSHINE_SAMPLE_RATE,
   MIN_MOONSHINE_SAMPLES,
+  DEFAULT_MOONSHINE_MODEL,
   normalizeMoonshineConfig,
   sanitizeMoonshineWeights,
   MoonshineTokenizer,

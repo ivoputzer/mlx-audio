@@ -22,8 +22,10 @@ import { QuantizedEmbedding, QuantizedLinear, quantize } from 'mlx-nn'
 import { saveWeights } from 'mlx-nn/io'
 import { encodeWav } from 'mlx-audio'
 import * as sttRoot from 'mlx-stt'
+import * as moonshineFacade from 'mlx-moonshine'
 import {
   AudioPreprocessor,
+  DEFAULT_MOONSHINE_MODEL,
   MIN_MOONSHINE_SAMPLES,
   MOONSHINE_SAMPLE_RATE,
   Moonshine,
@@ -718,5 +720,45 @@ describe('mlx-stt Moonshine Variable-Length RoPE STT & Unified Auto-Dispatch', (
     clearCache()
     const delta = memorySnapshot().active - baseMem
     assert.equal(delta, 0, `Expected 0 B active memory delta after Moonshine loader & pipeline tests, got ${delta} B`)
+  })
+
+  it('exposes mlx-moonshine facade exports and defaults CLI --model to DEFAULT_MOONSHINE_MODEL', async () => {
+    assert.equal(DEFAULT_MOONSHINE_MODEL, 'moonshine-ai/moonshine-tiny')
+    assert.equal(moonshineFacade.version, '0.1.0')
+    assert.equal(moonshineFacade.DEFAULT_MOONSHINE_MODEL, DEFAULT_MOONSHINE_MODEL)
+    assert.equal(moonshineFacade.Moonshine, Moonshine)
+    assert.equal(moonshineFacade.loadMoonshine, loadMoonshine)
+    assert.equal(moonshineFacade.transcribeMoonshine, transcribeMoonshine)
+    assert.equal(moonshineFacade.transcribe, sttRoot.transcribe)
+    assert.equal(moonshineFacade.formatSrt, sttRoot.formatSrt)
+    assert.equal(moonshineFacade.runCli, sttRoot.runCli)
+
+    let helpOut = ''
+    const helpCode = await moonshineFacade.runCli(
+      ['--help'],
+      { stdout: chunk => { helpOut += chunk } },
+      { binName: 'mlx-moonshine', defaultModel: DEFAULT_MOONSHINE_MODEL }
+    )
+    assert.equal(helpCode, 0)
+    assert.ok(helpOut.includes('Usage: mlx-moonshine'))
+    assert.ok(helpOut.includes(DEFAULT_MOONSHINE_MODEL))
+
+    let receivedOpts = null
+    let cliOut = ''
+    const runCode = await moonshineFacade.runCli(
+      ['clip.wav'],
+      { stdout: chunk => { cliOut += chunk } },
+      {
+        binName: 'mlx-moonshine',
+        defaultModel: DEFAULT_MOONSHINE_MODEL,
+        transcribeImpl: async (_audio, opts) => {
+          receivedOpts = opts
+          return 'Moonshine CLI ok\n'
+        }
+      }
+    )
+    assert.equal(runCode, 0)
+    assert.equal(receivedOpts.model, DEFAULT_MOONSHINE_MODEL)
+    assert.equal(cliOut, 'Moonshine CLI ok\n')
   })
 })

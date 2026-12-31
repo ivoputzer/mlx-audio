@@ -20,6 +20,7 @@ import type { CrossCacheSlot, WhisperDecoderCache } from './whisper.js'
 
 export declare const MOONSHINE_SAMPLE_RATE: 16000
 export declare const MIN_MOONSHINE_SAMPLES: 895
+export declare const DEFAULT_MOONSHINE_MODEL: 'moonshine-ai/moonshine-tiny'
 
 export type MoonshineActivation = 'gelu' | 'silu' | 'swiglu' | 'geglu'
 export type MoonshineNormType = 'layernorm' | 'rmsnorm'

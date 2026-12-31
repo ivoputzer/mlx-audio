@@ -37,6 +37,7 @@ import { WhisperDecoderCache } from './whisper.js'
 
 export const MOONSHINE_SAMPLE_RATE = 16000
 export const MIN_MOONSHINE_SAMPLES = 895
+export const DEFAULT_MOONSHINE_MODEL = 'moonshine-ai/moonshine-tiny'
 
 const UTF8_ENCODER = new TextEncoder()
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: false })
@@ -44,7 +45,6 @@ const METASPACE = '\u2581'
 const BYTE_TOKEN_RE = /^<0x([0-9A-Fa-f]{2})>$/
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const VALID_ACTS = new Set(['gelu', 'silu', 'swiglu', 'geglu'])
-const DEFAULT_MOONSHINE_MODEL = 'mlx-community/moonshine-tiny'
 
 function isPlainObject (value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
