@@ -64,6 +64,20 @@ import {
   WeightNormConv1d,
   WeightNormConvTranspose1d
 } from './layers.js'
+import { phonemize, splitTextIntoChunks } from './phonemize.js'
+import {
+  TtsPipeline,
+  VoicePrompt,
+  isTtsModel,
+  listTtsModelTypes,
+  loadTtsModel,
+  registerTtsModel,
+  resolveTtsModelType,
+  synthesize,
+  synthesizeKokoro,
+  synthesizeStream,
+  unregisterTtsModel
+} from './synthesize.js'
 import { KokoroTokenizer } from './tokenizer.js'
 
 export const DEFAULT_KOKORO_MODEL = 'mlx-community/Kokoro-82M-bf16'
@@ -1184,15 +1198,15 @@ export async function loadVoice (modelDirOrSource, voiceName = DEFAULT_KOKORO_VO
     return normalizeVoiceTensorShape(modelDirOrSource, styleDim, 'loadVoice')
   }
 
-  if (modelDirOrSource instanceof Float32Array) {
+  if (modelDirOrSource instanceof Float32Array || modelDirOrSource instanceof Float16Array) {
     if (modelDirOrSource.length === 0 || modelDirOrSource.length % fullDim !== 0) {
       throw new MLXError(
         ERR_CODES.SHAPE_MISMATCH,
-        `loadVoice() Float32Array length (${modelDirOrSource.length}) must be a positive multiple of ${fullDim}`
+        `loadVoice() TypedArray length (${modelDirOrSource.length}) must be a positive multiple of ${fullDim}`
       )
     }
     const rows = modelDirOrSource.length / fullDim
-    return array(modelDirOrSource, [rows, 1, fullDim], { dtype: 'float32' })
+    return array(modelDirOrSource, [rows, 1, fullDim])
   }
 
   let filePath
@@ -1289,8 +1303,8 @@ export function blendVoices (weightsMap, voicesMap, options = {}) {
     for (let i = 0; i < pairs.length; i++) {
       const [src, rawW] = pairs[i]
       const normW = rawW / weightSum
-      const vTensor = src instanceof Float32Array
-        ? array(src, [src.length / (styleDim * 2), 1, styleDim * 2], { dtype: 'float32' })
+      const vTensor = (src instanceof Float32Array || src instanceof Float16Array)
+        ? array(src, [src.length / (styleDim * 2), 1, styleDim * 2])
         : normalizeVoiceTensorShape(src, styleDim, 'blendVoices')
       const weighted = mul(vTensor.astype('float32'), normW)
       acc = acc === null ? weighted : add(acc, weighted)
@@ -1304,6 +1318,8 @@ export function blendVoices (weightsMap, voicesMap, options = {}) {
 // ============================================================================
 
 export class KokoroModel extends Module {
+  #disposed = false
+
   constructor (rawConfig = {}, options = {}) {
     super()
     const opts = ensurePlainOptions(options, 'KokoroModel')
@@ -1331,6 +1347,8 @@ export class KokoroModel extends Module {
 
     Object.defineProperties(this, {
       config: { value: cfg, enumerable: false },
+      modelType: { value: 'kokoro', enumerable: false },
+      defaultVoice: { value: DEFAULT_KOKORO_VOICE, enumerable: false },
       sampleRate: { value: cfg.sample_rate, enumerable: false },
       _tokenizer: { value: opts.tokenizer ?? null, writable: true, enumerable: false },
       _modelDir: { value: opts.modelDir ?? null, writable: true, enumerable: false },
@@ -1343,6 +1361,10 @@ export class KokoroModel extends Module {
 
   get dtype () {
     return this.bert_encoder.scales ? this.bert_encoder.scales.dtype : this.bert_encoder.weight.dtype
+  }
+
+  get disposed () {
+    return this.#disposed
   }
 
   get tokenizer () {
@@ -1400,7 +1422,14 @@ export class KokoroModel extends Module {
   }
 
   async #resolveVoiceForSynthesis (voice, options = {}) {
-    if (isMLXArray(voice) || voice instanceof Float32Array) {
+    if (voice instanceof VoicePrompt) {
+      const emb = voice.embedding
+      if (!isMLXArray(emb)) {
+        throw new MLXError(ERR_CODES.INVALID_ARG, 'KokoroModel() VoicePrompt.embedding must be an MLXArray')
+      }
+      return { tensor: emb, transient: false }
+    }
+    if (isMLXArray(voice) || voice instanceof Float32Array || voice instanceof Float16Array) {
       const tensor = await loadVoice(voice, DEFAULT_KOKORO_VOICE, { styleDim: this.config.style_dim })
       return { tensor, transient: true }
     }
@@ -1428,6 +1457,40 @@ export class KokoroModel extends Module {
       return tensor
     }
     return tidy(() => contiguous(tensor.add(0)))
+  }
+
+  async encodeVoicePrompt (voice = DEFAULT_KOKORO_VOICE, options = {}) {
+    const opts = ensurePlainOptions(options, 'KokoroModel.encodeVoicePrompt')
+    const embedding = await this.getVoice(voice, opts)
+    return new VoicePrompt({
+      modelType: 'kokoro',
+      voice: typeof voice === 'string' ? voice : (opts.label ?? 'custom'),
+      refText: opts.refText ?? null,
+      sampleRate: this.sampleRate,
+      embedding,
+      metadata: opts.metadata ?? null
+    })
+  }
+
+  splitText (text, options = {}) {
+    const opts = ensurePlainOptions(options, 'KokoroModel.splitText')
+    return splitTextIntoChunks(text, {
+      maxPhonemes: opts.maxPhonemes ?? 450,
+      phonemes: opts.phonemes === true,
+      lexicon: opts.lexicon ?? null
+    })
+  }
+
+  async synthesizeChunk (chunk, options = {}) {
+    const opts = ensurePlainOptions(options, 'KokoroModel.synthesizeChunk')
+    const chunkIpa = typeof chunk?.phonemes === 'string' && chunk.phonemes.length > 0
+      ? chunk.phonemes
+      : phonemize(String(chunk?.text ?? ''), {
+        phonemes: opts.phonemes === true,
+        lexicon: opts.lexicon ?? null
+      })
+    const audio = await this.synthesizePhonemes(chunkIpa, opts)
+    return { audio, phonemes: chunkIpa }
   }
 
   selectStyleVector (voicePackTensor, phonemeCount) {
@@ -1540,6 +1603,10 @@ export class KokoroModel extends Module {
   }
 
   dispose () {
+    if (this.#disposed) {
+      return false
+    }
+    this.#disposed = true
     for (const tensor of this._voiceCache.values()) {
       if (tensor.available) {
         tensor.dispose()
@@ -1623,10 +1690,18 @@ export async function loadKokoro (modelPathOrId = DEFAULT_KOKORO_MODEL, options 
   return model
 }
 
+registerTtsModel('kokoro', loadKokoro)
+
 export {
+  VoicePrompt,
   TtsPipeline,
+  isTtsModel,
+  registerTtsModel,
+  unregisterTtsModel,
+  listTtsModelTypes,
+  resolveTtsModelType,
   loadTtsModel,
   synthesizeStream,
   synthesizeKokoro,
   synthesize
-} from './synthesize.js'
+}

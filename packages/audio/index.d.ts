@@ -33,6 +33,8 @@ export {
 } from './lib/mel.js'
 
 export type {
+  MelNormMode,
+  MelLogScale,
   MelFiltersOptions,
   LogMelSpectrogramOptions
 } from './lib/mel.js'

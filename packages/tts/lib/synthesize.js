@@ -1,12 +1,12 @@
-import { ERR_CODES, MLXError } from 'mlx-core'
+import fs from 'node:fs'
+import path from 'node:path'
+import { ERR_CODES, MLXError, isMLXArray } from 'mlx-core'
+import { resolveModelDir } from 'mlx-nn/io'
 import { playAudio, saveWav } from 'mlx-audio'
-import {
-  DEFAULT_KOKORO_MODEL,
-  DEFAULT_KOKORO_VOICE,
-  KokoroModel,
-  loadKokoro
-} from './kokoro.js'
-import { phonemize, splitTextIntoChunks } from './phonemize.js'
+
+const DEFAULT_TTS_MODEL = 'mlx-community/Kokoro-82M-bf16'
+const DEFAULT_TTS_VOICE = 'af_heart'
+const TTS_MODEL_REGISTRY = new Map()
 
 function isPlainObject (value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -56,16 +56,164 @@ function validateAbortSignal (signal, fnName) {
   return signal
 }
 
-async function resolveKokoroInstance (opts, fnName) {
+export function isTtsModel (candidate) {
+  return (
+    candidate !== null &&
+    (typeof candidate === 'object' || typeof candidate === 'function') &&
+    typeof candidate.sampleRate === 'number' &&
+    candidate.sampleRate > 0 &&
+    (typeof candidate.synthesizeChunk === 'function' || typeof candidate.synthesizePhonemes === 'function')
+  )
+}
+
+function disposeEmbeddingTree (node) {
+  if (isMLXArray(node)) {
+    if (node.available) node.dispose()
+    return
+  }
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      disposeEmbeddingTree(node[i])
+    }
+    return
+  }
+  if (isPlainObject(node)) {
+    const keys = Object.keys(node)
+    for (let i = 0; i < keys.length; i++) {
+      disposeEmbeddingTree(node[keys[i]])
+    }
+  }
+}
+
+export class VoicePrompt {
+  #disposed = false
+  #embedding
+
+  constructor (init = {}) {
+    const opts = ensurePlainOptions(init, 'VoicePrompt')
+    const modelType = assertSafeString(opts.modelType ?? 'kokoro', 'VoicePrompt', 'modelType').toLowerCase()
+    const voice = assertSafeString(opts.voice ?? 'custom', 'VoicePrompt', 'voice')
+    const refText = opts.refText === undefined || opts.refText === null
+      ? null
+      : assertSafeString(opts.refText, 'VoicePrompt', 'refText')
+    const sampleRate = opts.sampleRate === undefined || opts.sampleRate === null
+      ? null
+      : assertPositiveFinite(opts.sampleRate, 'VoicePrompt', 'sampleRate')
+    const metadata = opts.metadata === undefined || opts.metadata === null
+      ? Object.freeze({})
+      : Object.freeze({ ...ensurePlainOptions(opts.metadata, 'VoicePrompt.metadata') })
+
+    this.modelType = modelType
+    this.voice = voice
+    this.refText = refText
+    this.sampleRate = sampleRate
+    this.metadata = metadata
+    this.#embedding = opts.embedding ?? null
+  }
+
+  get embedding () {
+    if (this.#disposed) {
+      throw new MLXError(ERR_CODES.DISPOSED, 'VoicePrompt.embedding accessed after disposal')
+    }
+    return this.#embedding
+  }
+
+  get disposed () {
+    return this.#disposed
+  }
+
+  dispose () {
+    if (this.#disposed) {
+      return false
+    }
+    this.#disposed = true
+    const emb = this.#embedding
+    this.#embedding = null
+    disposeEmbeddingTree(emb)
+    return true
+  }
+
+  [Symbol.dispose] () {
+    this.dispose()
+  }
+
+  async [Symbol.asyncDispose] () {
+    this.dispose()
+  }
+}
+
+export function registerTtsModel (modelType, loader) {
+  const normalized = assertSafeString(modelType, 'registerTtsModel', 'modelType').trim().toLowerCase()
+  if (typeof loader !== 'function') {
+    throw new MLXError(ERR_CODES.INVALID_ARG, 'registerTtsModel() loader must be a function')
+  }
+  TTS_MODEL_REGISTRY.set(normalized, loader)
+}
+
+export function unregisterTtsModel (modelType) {
+  const normalized = assertSafeString(modelType, 'unregisterTtsModel', 'modelType').trim().toLowerCase()
+  return TTS_MODEL_REGISTRY.delete(normalized)
+}
+
+export function listTtsModelTypes () {
+  return Array.from(TTS_MODEL_REGISTRY.keys())
+}
+
+export function resolveTtsModelType (repoOrPath, options = {}) {
+  assertSafeString(repoOrPath, 'resolveTtsModelType', 'repoOrPath')
+  const opts = ensurePlainOptions(options, 'resolveTtsModelType')
+  if (opts.modelType !== undefined && opts.modelType !== null) {
+    return assertSafeString(opts.modelType, 'resolveTtsModelType', 'modelType').trim().toLowerCase()
+  }
+
+  const resolveOpts = {}
+  if (opts.revision !== undefined) resolveOpts.revision = opts.revision
+  if (opts.cacheDir !== undefined) resolveOpts.cacheDir = opts.cacheDir
+
+  const modelDir = resolveModelDir(repoOrPath, resolveOpts)
+  const configPath = path.join(modelDir, 'config.json')
+  if (!fs.existsSync(configPath)) {
+    return 'kokoro'
+  }
+
+  let rawConfig
+  try {
+    rawConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+  } catch (err) {
+    throw new MLXError(
+      ERR_CODES.IO,
+      `resolveTtsModelType() failed to parse "${configPath}": ${err.message}`,
+      { cause: err }
+    )
+  }
+
+  const explicitType = rawConfig?.model_type ?? rawConfig?.tts_type
+  if (typeof explicitType === 'string' && explicitType.trim().length > 0) {
+    return explicitType.trim().toLowerCase()
+  }
+  return 'kokoro'
+}
+
+async function loadRegisteredTtsModel (modelPathOrId, opts) {
+  if (!TTS_MODEL_REGISTRY.has('kokoro')) {
+    const { loadKokoro } = await import('./kokoro.js')
+    registerTtsModel('kokoro', loadKokoro)
+  }
+  const modelType = resolveTtsModelType(modelPathOrId, opts)
+  const loader = TTS_MODEL_REGISTRY.get(modelType)
+  if (loader === undefined) {
+    throw new MLXError(
+      ERR_CODES.INVALID_ARG,
+      `Unsupported TTS model_type "${modelType}"; registered types: [${listTtsModelTypes().join(', ')}]`
+    )
+  }
+  return loader(modelPathOrId, opts)
+}
+
+async function resolveTtsInstance (opts, fnName) {
   const inst = opts.modelInstance
   if (inst === undefined || inst === null) {
-    const loaded = await loadKokoro(opts.model ?? DEFAULT_KOKORO_MODEL, {
-      revision: opts.revision,
-      cacheDir: opts.cacheDir,
-      voiceDir: opts.voiceDir,
-      voicePath: opts.voicePath,
-      dtype: opts.dtype
-    })
+    const loaded = await loadRegisteredTtsModel(opts.model ?? DEFAULT_TTS_MODEL, opts)
     return { model: loaded, ownsModel: true }
   }
   if (inst instanceof TtsPipeline) {
@@ -74,26 +222,59 @@ async function resolveKokoroInstance (opts, fnName) {
     }
     return { model: inst.model, ownsModel: false }
   }
-  if (inst instanceof KokoroModel) {
+  if (isTtsModel(inst)) {
+    if (inst.disposed === true) {
+      throw new MLXError(ERR_CODES.DISPOSED, `${fnName}() received a disposed TTS model`)
+    }
     return { model: inst, ownsModel: false }
   }
   throw new MLXError(
     ERR_CODES.INVALID_ARG,
-    `${fnName}() modelInstance must be a KokoroModel or TtsPipeline instance`
+    `${fnName}() modelInstance must be a TTS model or TtsPipeline instance`
   )
+}
+
+function defaultSplitText (text) {
+  const trimmed = text.trim()
+  const pieces = []
+  const re = /[.!?…]+(?:\s+|$)|\n+/g
+  let last = 0
+  let m
+  while ((m = re.exec(trimmed)) !== null) {
+    const end = m.index + m[0].length
+    pieces.push({ text: trimmed.slice(last, end).trim(), phonemes: '' })
+    last = end
+  }
+  const tail = trimmed.slice(last).trim()
+  if (tail.length > 0) pieces.push({ text: tail, phonemes: '' })
+  return pieces
+}
+
+function formatVoiceLabel (voice) {
+  if (typeof voice === 'string') return voice
+  if (voice instanceof VoicePrompt) return voice.voice
+  return 'custom'
 }
 
 export class TtsPipeline {
   #disposed = false
 
   constructor (model, options = {}) {
-    if (!(model instanceof KokoroModel)) {
-      throw new MLXError(ERR_CODES.INVALID_ARG, 'TtsPipeline() expects a KokoroModel instance')
+    if (!isTtsModel(model)) {
+      throw new MLXError(
+        ERR_CODES.INVALID_ARG,
+        'TtsPipeline() expects a TTS model exposing sampleRate and synthesizeChunk() or synthesizePhonemes()'
+      )
     }
     const opts = ensurePlainOptions(options, 'TtsPipeline')
-    const defaultVoice = opts.defaultVoice === undefined
-      ? DEFAULT_KOKORO_VOICE
-      : assertSafeString(opts.defaultVoice, 'TtsPipeline', 'defaultVoice')
+    let defaultVoice
+    if (opts.defaultVoice === undefined) {
+      defaultVoice = model.defaultVoice ?? DEFAULT_TTS_VOICE
+    } else if (opts.defaultVoice instanceof VoicePrompt) {
+      defaultVoice = opts.defaultVoice
+    } else {
+      defaultVoice = assertSafeString(opts.defaultVoice, 'TtsPipeline', 'defaultVoice')
+    }
 
     this.model = model
     this.sampleRate = model.sampleRate
@@ -102,6 +283,16 @@ export class TtsPipeline {
 
   get disposed () {
     return this.#disposed
+  }
+
+  async encodeVoicePrompt (voiceOrOptions = this.defaultVoice, options = {}) {
+    if (this.#disposed) {
+      throw new MLXError(ERR_CODES.DISPOSED, 'TtsPipeline.encodeVoicePrompt() called on a disposed pipeline')
+    }
+    if (typeof this.model.encodeVoicePrompt !== 'function') {
+      throw new MLXError(ERR_CODES.INVALID_ARG, 'Active TTS model does not implement encodeVoicePrompt()')
+    }
+    return this.model.encodeVoicePrompt(voiceOrOptions, options)
   }
 
   async synthesize (text, options = {}) {
@@ -133,7 +324,9 @@ export class TtsPipeline {
       return false
     }
     this.#disposed = true
-    this.model.dispose()
+    if (typeof this.model.dispose === 'function') {
+      this.model.dispose()
+    }
     return true
   }
 
@@ -142,14 +335,19 @@ export class TtsPipeline {
   }
 }
 
-export async function loadTtsModel (modelPathOrId = DEFAULT_KOKORO_MODEL, options = {}) {
+export async function loadTtsModel (modelPathOrId = DEFAULT_TTS_MODEL, options = {}) {
   assertSafeString(modelPathOrId, 'loadTtsModel', 'modelPathOrId')
   const opts = ensurePlainOptions(options, 'loadTtsModel')
-  const defaultVoice = opts.voice === undefined
-    ? DEFAULT_KOKORO_VOICE
-    : assertSafeString(opts.voice, 'loadTtsModel', 'voice')
-  const model = await loadKokoro(modelPathOrId, opts)
-  return new TtsPipeline(model, { defaultVoice })
+  let defaultVoice
+  if (opts.voice === undefined) {
+    defaultVoice = undefined
+  } else if (opts.voice instanceof VoicePrompt) {
+    defaultVoice = opts.voice
+  } else {
+    defaultVoice = assertSafeString(opts.voice, 'loadTtsModel', 'voice')
+  }
+  const model = await loadRegisteredTtsModel(modelPathOrId, opts)
+  return new TtsPipeline(model, defaultVoice !== undefined ? { defaultVoice } : {})
 }
 
 export async function * synthesizeStream (text, options = {}) {
@@ -158,37 +356,46 @@ export async function * synthesizeStream (text, options = {}) {
   const speed = opts.speed === undefined
     ? 1.0
     : assertPositiveFinite(opts.speed, 'synthesizeStream', 'speed')
-  const voice = opts.voice === undefined ? DEFAULT_KOKORO_VOICE : opts.voice
   const seed = opts.seed === undefined ? 0 : opts.seed
   const signal = validateAbortSignal(opts.signal, 'synthesizeStream')
 
-  const chunks = splitTextIntoChunks(text, {
-    maxPhonemes: opts.maxPhonemes ?? 450,
-    phonemes: opts.phonemes === true,
-    lexicon: opts.lexicon ?? null
-  })
+  const { model, ownsModel } = await resolveTtsInstance(opts, 'synthesizeStream')
+  const voice = opts.voice === undefined ? (model.defaultVoice ?? DEFAULT_TTS_VOICE) : opts.voice
 
-  const { model, ownsModel } = await resolveKokoroInstance(opts, 'synthesizeStream')
   try {
+    const chunks = typeof model.splitText === 'function'
+      ? model.splitText(text, opts)
+      : defaultSplitText(text)
+
     for (let i = 0; i < chunks.length; i++) {
       if (signal?.aborted) {
         throw new MLXError(ERR_CODES.IO, 'synthesizeStream() aborted')
       }
-      const { text: chunkText, phonemes: chunkIpa } = chunks[i]
-      const audio = await model.synthesizePhonemes(chunkIpa, {
+      const chunk = chunks[i]
+      const chunkOpts = {
+        ...opts,
         voice,
-        voiceDir: opts.voiceDir,
-        voicePath: opts.voicePath,
         speed,
-        seed: seed + i
-      })
+        seed: seed + i,
+        signal
+      }
+      let audio
+      let chunkPhonemes
+      if (typeof model.synthesizeChunk === 'function') {
+        const out = await model.synthesizeChunk(chunk, chunkOpts)
+        audio = out.audio
+        chunkPhonemes = out.phonemes ?? chunk.phonemes ?? ''
+      } else {
+        chunkPhonemes = chunk.phonemes ?? chunk.text
+        audio = await model.synthesizePhonemes(chunkPhonemes, chunkOpts)
+      }
       if (signal?.aborted) {
         throw new MLXError(ERR_CODES.IO, 'synthesizeStream() aborted')
       }
       yield {
         index: i,
-        text: chunkText,
-        phonemes: chunkIpa,
+        text: chunk.text,
+        phonemes: chunkPhonemes,
         audio,
         samples: audio,
         sampleRate: model.sampleRate,
@@ -196,19 +403,18 @@ export async function * synthesizeStream (text, options = {}) {
       }
     }
   } finally {
-    if (ownsModel) {
+    if (ownsModel && typeof model.dispose === 'function') {
       model.dispose()
     }
   }
 }
 
-export async function synthesizeKokoro (text, options = {}) {
+export async function synthesize (text, options = {}) {
   assertSafeString(text, 'synthesize', 'text')
   const opts = ensurePlainOptions(options, 'synthesize')
   const speed = opts.speed === undefined
     ? 1.0
     : assertPositiveFinite(opts.speed, 'synthesize', 'speed')
-  const voice = opts.voice === undefined ? DEFAULT_KOKORO_VOICE : opts.voice
   const outputPath = opts.outputPath === undefined || opts.outputPath === null
     ? null
     : assertSafeString(opts.outputPath, 'synthesize', 'outputPath')
@@ -219,7 +425,8 @@ export async function synthesizeKokoro (text, options = {}) {
   }
   const signal = validateAbortSignal(opts.signal, 'synthesize')
 
-  const { model, ownsModel } = await resolveKokoroInstance(opts, 'synthesize')
+  const { model, ownsModel } = await resolveTtsInstance(opts, 'synthesize')
+  const voice = opts.voice === undefined ? (model.defaultVoice ?? DEFAULT_TTS_VOICE) : opts.voice
   const sampleRate = model.sampleRate
 
   try {
@@ -257,9 +464,7 @@ export async function synthesizeKokoro (text, options = {}) {
       await playAudioFn(merged, playOpts)
     }
 
-    const fullPhonemes = chunkMeta.length > 0
-      ? chunkMeta.map(c => c.phonemes).join(' ')
-      : phonemize(text, { phonemes: opts.phonemes === true, lexicon: opts.lexicon ?? null })
+    const fullPhonemes = chunkMeta.map(c => c.phonemes).filter(Boolean).join(' ')
 
     return {
       audio: merged,
@@ -267,16 +472,17 @@ export async function synthesizeKokoro (text, options = {}) {
       sampleRate,
       duration: merged.length / sampleRate,
       phonemes: fullPhonemes,
-      voice: typeof voice === 'string' ? voice : 'custom',
+      voice: formatVoiceLabel(voice),
       chunks: chunkMeta
     }
   } finally {
-    if (ownsModel) {
+    if (ownsModel && typeof model.dispose === 'function') {
       model.dispose()
     }
   }
 }
 
-export async function synthesize (text, options = {}) {
-  return synthesizeKokoro(text, options)
+export async function synthesizeKokoro (text, options = {}) {
+  const opts = ensurePlainOptions(options, 'synthesize')
+  return synthesize(text, { ...opts, modelType: 'kokoro' })
 }

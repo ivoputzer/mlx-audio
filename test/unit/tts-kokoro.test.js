@@ -281,10 +281,13 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
         using from2d = await loadVoice(vBella, 'af_bella', { styleDim: 16 })
         using from3d = await loadVoice(vHeart, 'af_heart', { styleDim: 16 })
         using fromF32 = await loadVoice(new Float32Array(64).fill(0.25), 'custom', { styleDim: 16 })
+        using fromF16 = await loadVoice(new Float16Array(64).fill(0.25), 'custom16', { styleDim: 16 })
         assert.deepEqual(from1d.shape, [1, 1, 32])
         assert.deepEqual(from2d.shape, [2, 1, 32])
         assert.deepEqual(from3d.shape, [1, 1, 32])
         assert.deepEqual(fromF32.shape, [2, 1, 32])
+        assert.deepEqual(fromF16.shape, [2, 1, 32])
+        assert.equal(fromF16.dtype, 'float16')
       }
 
       using loadedHeart = await loadVoice(tmpDir, 'af_heart', { styleDim: 16 })
@@ -321,7 +324,7 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
 
       using blended = blendVoices(
         { af_heart: 0.6, am_adam: 0.4, ignored: 0 },
-        { af_heart: loadedHeart, am_adam: new Float32Array(32).fill(2.0), ignored: loadedAdam },
+        { af_heart: loadedHeart, am_adam: new Float16Array(32).fill(2.0), ignored: loadedAdam },
         { styleDim: 16 }
       )
       assert.deepEqual(blended.shape, [1, 1, 32])
@@ -584,8 +587,39 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
         })
         const postAsyncTidyPcm = await freshCacheModel.synthesizePhonemes('hˈaɪ', { voice: 'af_heart' })
         assert.ok(postAsyncTidyPcm.length > 0)
-        using transientDirect = await freshCacheModel.getVoice(new Float32Array(64).fill(0.1))
+        using transientDirect = await freshCacheModel.getVoice(new Float16Array(64).fill(0.1))
         assert.equal(transientDirect.ndim, 3)
+
+        // VoicePrompt protocol on KokoroModel (named + custom label + metadata + synthesizeChunk fallback)
+        await using namedPrompt = await freshCacheModel.encodeVoicePrompt('af_heart', {
+          refText: 'reference transcript',
+          metadata: { speaker: 'heart' }
+        })
+        assert.equal(namedPrompt.modelType, 'kokoro')
+        assert.equal(namedPrompt.voice, 'af_heart')
+        assert.equal(namedPrompt.refText, 'reference transcript')
+        assert.deepEqual(namedPrompt.metadata, { speaker: 'heart' })
+        const chunkDirect = await freshCacheModel.synthesizeChunk({ text: 'Hi!' }, { voice: namedPrompt })
+        assert.ok(chunkDirect.audio.length > 0)
+
+        using customPrompt = await freshCacheModel.encodeVoicePrompt(new Float16Array(64).fill(0.2), {
+          label: 'cloned_fp16'
+        })
+        assert.equal(customPrompt.voice, 'cloned_fp16')
+        using unlabeledPrompt = await freshCacheModel.encodeVoicePrompt(new Float16Array(64).fill(0.2))
+        assert.equal(unlabeledPrompt.voice, 'custom')
+
+        using emptyPrompt = await freshCacheModel.encodeVoicePrompt()
+        assert.equal(emptyPrompt.voice, DEFAULT_KOKORO_VOICE)
+
+        const badPrompt = new (namedPrompt.constructor)({ voice: 'bad', embedding: null })
+        await assert.rejects(
+          () => freshCacheModel.synthesizePhonemes('hˈaɪ', { voice: badPrompt }),
+          MLXError
+        )
+        const emptyChunkRes = await freshCacheModel.synthesizeChunk({}, { voice: 'af_heart' })
+        assert.equal(emptyChunkRes.audio.length, 0)
+        assert.equal(freshCacheModel.splitText('Hi.').length, 1)
         using pathOnlyModel = new KokoroModel(MINI_KOKORO_CFG, {
           voicePath: path.join(tmpDir, 'voices', 'af_heart.safetensors')
         })

@@ -2,12 +2,7 @@ import { EventEmitter } from 'node:events'
 import type { SpawnImpl } from 'mlx-audio'
 import type { SpeechSegment, VADStream, VadOptions } from 'mlx-vad'
 import type { LoadMoonshineOptions, LoadWhisperOptions, Moonshine, Whisper } from 'mlx-stt'
-import type {
-  KokoroModel,
-  LoadKokoroOptions,
-  SynthesizeStreamChunk,
-  TtsPipeline
-} from 'mlx-tts'
+import type { LoadKokoroOptions, SynthesizeStreamChunk, TtsModelLike, TtsPipeline, TtsVoiceSpec } from 'mlx-tts'
 
 export declare const DEFAULT_VOICE_STT_MODEL: 'mlx-community/whisper-large-v3-turbo'
 
@@ -88,14 +83,15 @@ export interface VoiceSpeechStartEvent {
 export type VoiceSttAdapter =
   | Whisper
   | Moonshine
+  | { encode (...args: unknown[]): unknown; decode (...args: unknown[]): unknown }
   | ((samples: Float32Array, options: { sampleRate: number; signal: AbortSignal }) => Promise<string | { text: string }> | string | { text: string })
   | { transcribe (samples: Float32Array, options: { sampleRate: number; signal: AbortSignal }): Promise<string | { text: string }> | string | { text: string } }
 
 export type VoiceTtsAdapter =
   | TtsPipeline
-  | KokoroModel
-  | ((text: string, options: { voice: string; speed: number; signal: AbortSignal }) => AsyncIterable<Partial<SynthesizeStreamChunk> & { audio?: Float32Array; samples?: Float32Array }>)
-  | { synthesizeStream?: (text: string, options: { voice: string; speed: number; signal: AbortSignal }) => AsyncIterable<Partial<SynthesizeStreamChunk> & { audio?: Float32Array; samples?: Float32Array }>; stream?: (text: string, options: { voice: string; speed: number; signal: AbortSignal }) => AsyncIterable<Partial<SynthesizeStreamChunk> & { audio?: Float32Array; samples?: Float32Array }> }
+  | TtsModelLike
+  | ((text: string, options: { voice: TtsVoiceSpec; speed: number; signal: AbortSignal }) => AsyncIterable<Partial<SynthesizeStreamChunk> & { audio?: Float32Array; samples?: Float32Array }>)
+  | { synthesizeStream?: (text: string, options: { voice: TtsVoiceSpec; speed: number; signal: AbortSignal }) => AsyncIterable<Partial<SynthesizeStreamChunk> & { audio?: Float32Array; samples?: Float32Array }>; stream?: (text: string, options: { voice: TtsVoiceSpec; speed: number; signal: AbortSignal }) => AsyncIterable<Partial<SynthesizeStreamChunk> & { audio?: Float32Array; samples?: Float32Array }> }
 
 export interface VoiceSessionOptions {
   sampleRate?: number

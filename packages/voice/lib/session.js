@@ -2,12 +2,11 @@ import { EventEmitter } from 'node:events'
 import { ERR_CODES, MLXError } from 'mlx-core'
 import { playAudio, resample } from 'mlx-audio'
 import { VADStream } from 'mlx-vad'
-import { Moonshine, Whisper, loadModel as loadSttModel, transcribe } from 'mlx-stt'
+import { loadModel as loadSttModel, transcribe } from 'mlx-stt'
 import {
   DEFAULT_KOKORO_MODEL,
   DEFAULT_KOKORO_VOICE,
-  KokoroModel,
-  TtsPipeline,
+  isTtsModel,
   loadTtsModel,
   synthesizeStream
 } from 'mlx-tts'
@@ -93,6 +92,15 @@ export function extractSpeakableClauses (buffer, flush = false) {
   }
 
   return { clauses, remaining: rest }
+}
+
+function isSttEncoderDecoderModel (candidate) {
+  return (
+    candidate !== null &&
+    (typeof candidate === 'object' || typeof candidate === 'function') &&
+    typeof candidate.encode === 'function' &&
+    typeof candidate.decode === 'function'
+  )
 }
 
 function isAsyncOrSyncIterable (val) {
@@ -277,24 +285,7 @@ export class VoiceSession extends EventEmitter {
   }
 
   async #transcribeSamples (samples, signal) {
-    if (this.#sttSource instanceof Whisper || this.#sttSource instanceof Moonshine) {
-      const res = await transcribe(samples, {
-        modelInstance: this.#sttSource,
-        vad: false,
-        timestamps: false
-      })
-      return res.text
-    }
-
-    if (typeof this.#sttSource === 'function') {
-      const customRes = await this.#sttSource(samples, {
-        sampleRate: this.sampleRate,
-        signal
-      })
-      return typeof customRes === 'string' ? customRes : String(customRes?.text ?? '')
-    }
-
-    if (this.#sttSource !== null && typeof this.#sttSource === 'object') {
+    if (this.#sttSource !== null && (typeof this.#sttSource === 'object' || typeof this.#sttSource === 'function')) {
       if (typeof this.#sttSource.transcribe === 'function') {
         const res = await this.#sttSource.transcribe(samples, {
           sampleRate: this.sampleRate,
@@ -302,9 +293,24 @@ export class VoiceSession extends EventEmitter {
         })
         return typeof res === 'string' ? res : String(res?.text ?? '')
       }
+      if (isSttEncoderDecoderModel(this.#sttSource)) {
+        const res = await transcribe(samples, {
+          modelInstance: this.#sttSource,
+          vad: false,
+          timestamps: false
+        })
+        return res.text
+      }
+      if (typeof this.#sttSource === 'function') {
+        const customRes = await this.#sttSource(samples, {
+          sampleRate: this.sampleRate,
+          signal
+        })
+        return typeof customRes === 'string' ? customRes : String(customRes?.text ?? '')
+      }
       throw new MLXError(
         ERR_CODES.INVALID_ARG,
-        'VoiceSession stt option must be a transcribe function, { transcribe }, Whisper, or Moonshine instance'
+        'VoiceSession stt option must be a transcribe function, { transcribe }, or STT encoder-decoder model'
       )
     }
 
@@ -324,27 +330,7 @@ export class VoiceSession extends EventEmitter {
     const voice = options.voice ?? this.voice
     const speed = options.speed ?? this.speed
 
-    if (this.#ttsSource instanceof TtsPipeline) {
-      yield * this.#ttsSource.stream(clauseText, { voice, speed, signal })
-      return
-    }
-
-    if (this.#ttsSource instanceof KokoroModel) {
-      yield * synthesizeStream(clauseText, {
-        modelInstance: this.#ttsSource,
-        voice,
-        speed,
-        signal
-      })
-      return
-    }
-
-    if (typeof this.#ttsSource === 'function') {
-      yield * this.#ttsSource(clauseText, { voice, speed, signal })
-      return
-    }
-
-    if (this.#ttsSource !== null && typeof this.#ttsSource === 'object') {
+    if (this.#ttsSource !== null && (typeof this.#ttsSource === 'object' || typeof this.#ttsSource === 'function')) {
       if (typeof this.#ttsSource.synthesizeStream === 'function') {
         yield * this.#ttsSource.synthesizeStream(clauseText, { voice, speed, signal })
         return
@@ -353,9 +339,22 @@ export class VoiceSession extends EventEmitter {
         yield * this.#ttsSource.stream(clauseText, { voice, speed, signal })
         return
       }
+      if (isTtsModel(this.#ttsSource)) {
+        yield * synthesizeStream(clauseText, {
+          modelInstance: this.#ttsSource,
+          voice,
+          speed,
+          signal
+        })
+        return
+      }
+      if (typeof this.#ttsSource === 'function') {
+        yield * this.#ttsSource(clauseText, { voice, speed, signal })
+        return
+      }
       throw new MLXError(
         ERR_CODES.INVALID_ARG,
-        'VoiceSession tts option must be a synthesizeStream function, TtsPipeline, KokoroModel, or { stream }'
+        'VoiceSession tts option must be a synthesizeStream function, TtsPipeline, TTS model, or { stream }'
       )
     }
 

@@ -2,6 +2,8 @@ import type { FloatingDTypeName, MLXArray } from 'mlx-core'
 import type { Conv1d, Embedding, Linear, Module, ModuleList } from 'mlx-nn'
 import type { QuantizationConfigInput } from 'mlx-nn'
 import type { AdaIN1d, AdaINResBlock1d, BiLSTM, WeightNormConv1d, WeightNormConvTranspose1d } from './layers.js'
+import type { SplitTextOptions, PhonemeTextChunk } from './phonemize.js'
+import type { TtsTextChunk, VoicePrompt } from './synthesize.js'
 import type { KokoroTokenizer } from './tokenizer.js'
 
 export declare const DEFAULT_KOKORO_MODEL: 'mlx-community/Kokoro-82M-bf16'
@@ -178,17 +180,17 @@ export interface LoadVoiceOptions {
   voicePath?: string | null
 }
 
-export type VoiceInput = string | Float32Array | MLXArray | Record<string, number>
+export type VoiceInput = string | Float32Array | Float16Array | MLXArray | Record<string, number> | VoicePrompt
 
 export declare function loadVoice (
-  modelDirOrSource: string | Float32Array | MLXArray,
+  modelDirOrSource: string | Float32Array | Float16Array | MLXArray,
   voiceName?: string,
   options?: LoadVoiceOptions
 ): Promise<MLXArray>
 
 export declare function blendVoices (
   weightsMap: Record<string, number>,
-  voicesMap: Record<string, Float32Array | MLXArray>,
+  voicesMap: Record<string, Float32Array | Float16Array | MLXArray>,
   options?: { styleDim?: number }
 ): MLXArray
 
@@ -219,10 +221,22 @@ export declare class KokoroModel extends Module<(inputIds: MLXArray, refStyle: M
   decoder: KokoroDecoder
   tokenizer: KokoroTokenizer
   readonly config: NormalizedKokoroConfig
+  readonly modelType: 'kokoro'
+  readonly defaultVoice: string
   readonly sampleRate: number
   readonly dtype: FloatingDTypeName
+  readonly disposed: boolean
   constructor (rawConfig?: Record<string, unknown>, options?: KokoroModelOptions)
   getVoice (voice?: VoiceInput, options?: { voiceDir?: string | null; voicePath?: string | null }): Promise<MLXArray>
+  encodeVoicePrompt (
+    voice?: VoiceInput,
+    options?: { voiceDir?: string | null; voicePath?: string | null; label?: string; refText?: string | null; metadata?: Record<string, unknown> | null }
+  ): Promise<VoicePrompt>
+  splitText (text: string, options?: SplitTextOptions): PhonemeTextChunk[]
+  synthesizeChunk (
+    chunk: TtsTextChunk,
+    options?: SynthesizePhonemesOptions & { phonemes?: boolean; lexicon?: Record<string, string> | null }
+  ): Promise<{ audio: Float32Array; phonemes: string }>
   selectStyleVector (voicePackTensor: MLXArray, phonemeCount: number): MLXArray
   forwardFromIds (tokenIds: readonly number[] | Int32Array, refStyle: MLXArray, options?: KokoroForwardOptions): MLXArray
   forward (inputIds: MLXArray, refStyle: MLXArray, options?: KokoroForwardOptions): MLXArray
@@ -248,7 +262,13 @@ export declare function loadKokoro (
 ): Promise<KokoroModel>
 
 export {
+  VoicePrompt,
   TtsPipeline,
+  isTtsModel,
+  registerTtsModel,
+  unregisterTtsModel,
+  listTtsModelTypes,
+  resolveTtsModelType,
   loadTtsModel,
   synthesizeStream,
   synthesizeKokoro,
@@ -256,6 +276,12 @@ export {
 } from './synthesize.js'
 
 export type {
+  VoiceEmbeddingTree,
+  VoicePromptInit,
+  TtsVoiceSpec,
+  TtsTextChunk,
+  TtsModelLike,
+  TtsModelLoader,
   SynthesizeChunkMeta,
   SynthesizeStreamChunk,
   SynthesizeOptions,

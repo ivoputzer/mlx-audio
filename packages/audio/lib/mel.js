@@ -17,6 +17,7 @@ import {
 } from 'mlx-core'
 import { stftMagnitude } from 'mlx-core/fft'
 import {
+  assertBoolean,
   assertFiniteNumber,
   assertNonNegativeInt,
   assertPositiveInt,
@@ -29,8 +30,30 @@ const MIN_LOG_MEL = MIN_LOG_HZ / F_SP
 const LOGSTEP = Math.log(6.4) / 27.0
 const INV_LN10 = 1.0 / Math.LN10
 const MAX_FILTER_CACHE_ENTRIES = 16
+const FLOAT_DTYPES = new Set(['float16', 'bfloat16', 'float32'])
+const LOG_SCALES = new Set(['whisper', 'ln', 'log10'])
 
 const filterTableCache = new Map()
+
+function assertFloatDType (dtype, fnName) {
+  if (!FLOAT_DTYPES.has(dtype)) {
+    throw new MLXError(
+      ERR_CODES.INVALID_DTYPE,
+      `${fnName}() dtype must be "float32", "float16", or "bfloat16", received "${String(dtype)}"`
+    )
+  }
+  return dtype
+}
+
+function assertMelNorm (norm, fnName) {
+  if (norm !== 'slaney' && norm !== null) {
+    throw new MLXError(
+      ERR_CODES.INVALID_ARG,
+      `${fnName}() norm must be "slaney" or null, received "${String(norm)}"`
+    )
+  }
+  return norm
+}
 
 function hzToSlaneyMel (hz) {
   if (hz < MIN_LOG_HZ) {
@@ -46,8 +69,8 @@ function slaneyMelToHz (mel) {
   return MIN_LOG_HZ * Math.exp(LOGSTEP * (mel - MIN_LOG_MEL))
 }
 
-function buildSlaneyMelTable (sampleRate, nFft, nMels, fMin, fMax) {
-  const key = `${sampleRate}:${nFft}:${nMels}:${fMin}:${fMax}`
+function buildSlaneyMelTable (sampleRate, nFft, nMels, fMin, fMax, norm = 'slaney') {
+  const key = `${sampleRate}:${nFft}:${nMels}:${fMin}:${fMax}:${norm ?? 'none'}`
   const cached = filterTableCache.get(key)
   if (cached !== undefined) {
     return cached
@@ -81,7 +104,7 @@ function buildSlaneyMelTable (sampleRate, nFft, nMels, fMin, fMax) {
     const fRight = melPoints[m + 2]
     const dLeft = fdiff[m]
     const dRight = fdiff[m + 1]
-    const enorm = 2.0 / (fRight - fLeft)
+    const enorm = norm === 'slaney' ? (2.0 / (fRight - fLeft)) : 1.0
 
     for (let k = 0; k < nFreqs; k++) {
       const lower = (fftFreqs[k] - fLeft) / dLeft
@@ -118,6 +141,12 @@ export function melFilters (sampleRate = 16000, nFft = 400, nMels = 80, options 
   const fMax = opts.fMax === undefined
     ? nyquist
     : assertFiniteNumber(opts.fMax, 'melFilters', 'fMax')
+  const norm = opts.norm === undefined
+    ? 'slaney'
+    : assertMelNorm(opts.norm, 'melFilters')
+  const dtype = opts.dtype === undefined
+    ? 'float32'
+    : assertFloatDType(opts.dtype, 'melFilters')
 
   if (fMin < 0 || fMax <= fMin || fMax > nyquist) {
     throw new MLXError(
@@ -127,17 +156,20 @@ export function melFilters (sampleRate = 16000, nFft = 400, nMels = 80, options 
   }
 
   const nFreqs = Math.floor(nFft / 2) + 1
-  const table = buildSlaneyMelTable(sampleRate, nFft, nMels, fMin, fMax)
-  return array(table, [nFreqs, nMels], { dtype: 'float32' })
+  const table = buildSlaneyMelTable(sampleRate, nFft, nMels, fMin, fMax, norm)
+  return dtype === 'float32'
+    ? array(table, [nFreqs, nMels], { dtype: 'float32' })
+    : tidy(() => array(table, [nFreqs, nMels], { dtype: 'float32' }).astype(dtype))
 }
 
 export function logMelSpectrogram (audio, options = {}) {
   const isTensor = isMLXArray(audio)
   const isFloat32 = audio instanceof Float32Array
-  if (!isTensor && !isFloat32) {
+  const isFloat16 = audio instanceof Float16Array
+  if (!isTensor && !isFloat32 && !isFloat16) {
     throw new MLXError(
       ERR_CODES.INVALID_ARG,
-      'logMelSpectrogram() expects a 1D Float32Array or 1D MLXArray waveform'
+      'logMelSpectrogram() expects a 1D Float32Array, Float16Array, or 1D MLXArray waveform'
     )
   }
   if (isTensor) {
@@ -174,20 +206,42 @@ export function logMelSpectrogram (audio, options = {}) {
   const sampleRate = opts.sampleRate === undefined
     ? 16000
     : assertPositiveInt(opts.sampleRate, 'logMelSpectrogram', 'sampleRate')
-
-  const filterOpts = {}
-  if (opts.fMin !== undefined) filterOpts.fMin = opts.fMin
-  if (opts.fMax !== undefined) filterOpts.fMax = opts.fMax
+  const logScale = opts.logScale === undefined ? 'whisper' : opts.logScale
+  if (!LOG_SCALES.has(logScale)) {
+    throw new MLXError(
+      ERR_CODES.INVALID_ARG,
+      `logMelSpectrogram() logScale must be "whisper", "ln", or "log10", received "${String(logScale)}"`
+    )
+  }
+  const defaultFloor = logScale === 'ln' ? 1e-5 : 1e-10
+  const floor = opts.floor === undefined
+    ? defaultFloor
+    : assertFiniteNumber(opts.floor, 'logMelSpectrogram', 'floor')
+  if (floor <= 0) {
+    throw new MLXError(
+      ERR_CODES.INVALID_ARG,
+      `logMelSpectrogram() floor must be > 0, received ${floor}`
+    )
+  }
+  const norm = opts.norm === undefined
+    ? 'slaney'
+    : assertMelNorm(opts.norm, 'logMelSpectrogram')
+  const dropLastFrame = opts.dropLastFrame === undefined
+    ? true
+    : assertBoolean(opts.dropLastFrame, 'logMelSpectrogram', 'dropLastFrame')
+  const dtype = opts.dtype === undefined
+    ? 'float32'
+    : assertFloatDType(opts.dtype, 'logMelSpectrogram')
 
   // Validate filterbank arguments upfront before building GPU graph
   const nFreqs = Math.floor(nFft / 2) + 1
   const nyquist = sampleRate * 0.5
-  const fMin = filterOpts.fMin === undefined
+  const fMin = opts.fMin === undefined
     ? 0
-    : assertFiniteNumber(filterOpts.fMin, 'logMelSpectrogram', 'fMin')
-  const fMax = filterOpts.fMax === undefined
+    : assertFiniteNumber(opts.fMin, 'logMelSpectrogram', 'fMin')
+  const fMax = opts.fMax === undefined
     ? nyquist
-    : assertFiniteNumber(filterOpts.fMax, 'logMelSpectrogram', 'fMax')
+    : assertFiniteNumber(opts.fMax, 'logMelSpectrogram', 'fMax')
   if (fMin < 0 || fMax <= fMin || fMax > nyquist) {
     throw new MLXError(
       ERR_CODES.INVALID_ARG,
@@ -195,7 +249,7 @@ export function logMelSpectrogram (audio, options = {}) {
     )
   }
 
-  const filterTable = buildSlaneyMelTable(sampleRate, nFft, nMels, fMin, fMax)
+  const filterTable = buildSlaneyMelTable(sampleRate, nFft, nMels, fMin, fMax, norm)
   const minReflectLen = Math.floor(nFft / 2) + 1
 
   return tidy(() => {
@@ -219,15 +273,26 @@ export function logMelSpectrogram (audio, options = {}) {
     })
 
     const totalFrames = powerSpec.shape[0]
-    const trimmedSpec = totalFrames > 1
+    const trimmedSpec = (dropLastFrame && totalFrames > 1)
       ? slice(powerSpec, [0, 0], [totalFrames - 1, nFreqs])
       : powerSpec
 
     const filters = array(filterTable, [nFreqs, nMels], { dtype: 'float32' })
-    const melSpec = matmul(trimmedSpec, filters)
-    const logSpec = mul(log(maximum(melSpec, 1e-10)), INV_LN10)
-    const dynamicFloor = sub(max(logSpec), 8.0)
-    const clamped = maximum(logSpec, dynamicFloor)
-    return div(add(clamped, 4.0), 4.0)
+    const melSpec = maximum(matmul(trimmedSpec, filters), floor)
+
+    let out
+    if (logScale === 'ln') {
+      out = log(melSpec)
+    } else {
+      const logSpec = mul(log(melSpec), INV_LN10)
+      if (logScale === 'log10') {
+        out = logSpec
+      } else {
+        const dynamicFloor = sub(max(logSpec), 8.0)
+        const clamped = maximum(logSpec, dynamicFloor)
+        out = div(add(clamped, 4.0), 4.0)
+      }
+    }
+    return dtype === 'float32' ? out : out.astype(dtype)
   })
 }
