@@ -17,15 +17,6 @@ import * as ttsCliSubpath from 'mlx-tts/cli'
 import * as mlxKokoro from 'mlx-kokoro'
 import * as mlxSay from 'mlx-say'
 import * as metalTts from 'metal-tts'
-import {
-  DEFAULT_VOICE_STT_MODEL,
-  ERR_MLX_VOICE_NOT_IMPLEMENTED,
-  VoiceSession,
-  createVoiceSession,
-  runVoiceCli,
-  version as voiceVersion
-} from 'mlx-voice'
-import * as voiceCliSubpath from 'mlx-voice/cli'
 
 function createCaptureIo () {
   let out = ''
@@ -40,7 +31,7 @@ function createCaptureIo () {
   }
 }
 
-describe('TTS Facades, CLI Contract & Phase 3 mlx-voice Scaffold', () => {
+describe('TTS Facades & CLI Contract', () => {
   let baselineMemory = 0
 
   before(() => {
@@ -120,86 +111,6 @@ describe('TTS Facades, CLI Contract & Phase 3 mlx-voice Scaffold', () => {
       assert.ok(stdBuf.includes('v0.1.0'))
       assert.equal(await runTtsCli(['Hello', '--no-play', '-m', '/nonexistent/kokoro-path']), 1)
       assert.ok(errBuf.length > 0)
-    } finally {
-      process.stdout.write = origStdout
-      process.stderr.write = origStderr
-    }
-  })
-
-  it('wires mlx-voice createVoiceSession with VADStream readiness, Symbol.dispose, and runVoiceCli', async () => {
-    assert.equal(voiceVersion, '0.0.0-draft.1')
-    assert.equal(DEFAULT_VOICE_STT_MODEL, 'mlx-community/whisper-large-v3-turbo')
-    assert.equal(voiceCliSubpath.runVoiceCli, runVoiceCli)
-
-    assert.throws(() => createVoiceSession(null), TypeError)
-    assert.throws(() => createVoiceSession([]), TypeError)
-    assert.throws(() => createVoiceSession(new Date()), TypeError)
-    assert.throws(() => createVoiceSession({ sttModel: '' }), TypeError)
-    assert.throws(() => createVoiceSession({ ttsModel: 'bad\0id' }), TypeError)
-    assert.throws(() => createVoiceSession({ voice: 123 }), TypeError)
-    assert.throws(() => createVoiceSession({ sampleRate: 500 }), MLXError)
-
-    {
-      using defaultSession = createVoiceSession()
-      assert.ok(defaultSession instanceof VoiceSession)
-      assert.equal(defaultSession.sampleRate, 16000)
-      assert.equal(defaultSession.sttModel, DEFAULT_VOICE_STT_MODEL)
-      assert.equal(defaultSession.ttsModel, DEFAULT_KOKORO_MODEL)
-      assert.equal(defaultSession.voice, DEFAULT_KOKORO_VOICE)
-      assert.equal(defaultSession.disposed, false)
-      assert.deepEqual(defaultSession.pushAudio(new Float32Array(320)), [])
-    }
-
-    const customOpts = Object.assign(Object.create(null), {
-      sampleRate: 24000,
-      sttModel: 'mlx-community/whisper-tiny',
-      ttsModel: 'mlx-community/Kokoro-82M-4bit',
-      voice: 'am_adam'
-    })
-    const session = new VoiceSession(customOpts)
-    assert.equal(session.sampleRate, 24000)
-    assert.equal(session.voice, 'am_adam')
-
-    await assert.rejects(() => session.speak('  '), TypeError)
-    await assert.rejects(() => session.speak('Hello', 'bad'), TypeError)
-    await assert.rejects(
-      () => session.speak('Hello duplex world'),
-      err => err.code === ERR_MLX_VOICE_NOT_IMPLEMENTED && err.message.includes('Phase 3')
-    )
-
-    assert.equal(session.dispose(), true)
-    assert.equal(session.dispose(), false)
-    assert.equal(session.disposed, true)
-    assert.throws(() => session.pushAudio(new Float32Array(160)), /disposed/)
-    await assert.rejects(() => session.speak('after dispose'), /disposed/)
-
-    const helpCap = createCaptureIo()
-    assert.equal(await runVoiceCli(['--help'], helpCap.io), 0)
-    assert.ok(helpCap.getOut().includes('Usage: mlx-voice'))
-
-    const verCap = createCaptureIo()
-    assert.equal(await runVoiceCli(['-v'], verCap.io, { binName: 'mlx-voice' }), 0)
-    assert.equal(verCap.getOut(), 'mlx-voice v0.0.0-draft.1\n')
-
-    const badCap = createCaptureIo()
-    assert.equal(await runVoiceCli(['--unknown'], badCap.io), 1)
-    assert.ok(badCap.getErr().includes('Unknown option'))
-
-    const runCap = createCaptureIo()
-    assert.equal(await runVoiceCli(['--voice', 'af_heart'], runCap.io), 1)
-    assert.ok(runCap.getErr().includes('Phase 3'))
-
-    const origStdout = process.stdout.write
-    const origStderr = process.stderr.write
-    let stdBuf = ''
-    let errBuf = ''
-    process.stdout.write = chunk => { stdBuf += String(chunk); return true }
-    process.stderr.write = chunk => { errBuf += String(chunk); return true }
-    try {
-      assert.equal(await runVoiceCli(['--version']), 0)
-      assert.ok(stdBuf.includes('v0.0.0-draft.1'))
-      assert.equal(await runVoiceCli([]), 1)
-      assert.ok(errBuf.includes('Phase 3'))
     } finally {
       process.stdout.write = origStdout
       process.stderr.write = origStderr

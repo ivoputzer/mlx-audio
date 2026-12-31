@@ -1,7 +1,7 @@
 {
   "name": "mlx-voice",
-  "version": "0.0.0-draft.1",
-  "description": "Apple Silicon full-duplex voice activity, Whisper speech-to-text, and Kokoro neural text-to-speech pipeline and CLI for Node.js.",
+  "version": "0.1.0",
+  "description": "Apple Silicon full-duplex voice activity (spectral & Silero), Moonshine/Whisper speech-to-text, and Kokoro neural text-to-speech session engine with barge-in and CLI for Node.js.",
   "license": "MIT",
   "author": "Ivo von Putzer Reibegg",
   "type": "module",
@@ -33,6 +33,10 @@
       "types": "./index.d.ts",
       "default": "./index.js"
     },
+    "./session": {
+      "types": "./lib/session.d.ts",
+      "default": "./lib/session.js"
+    },
     "./cli": {
       "types": "./lib/cli.d.ts",
       "default": "./lib/cli.js"
@@ -52,13 +56,16 @@
     "mlx-voice",
     "voice-agent",
     "duplex-speech",
+    "barge-in",
     "vad",
+    "moonshine",
     "whisper",
     "kokoro",
     "apple-silicon",
     "metal"
   ],
   "dependencies": {
+    "mlx-core": "^1.1.0",
     "mlx-audio": "^0.1.0",
     "mlx-vad": "^0.1.0",
     "mlx-stt": "^0.1.0",

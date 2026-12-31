@@ -1,10 +1,11 @@
-export const version = '0.0.0-draft.1'
+export const version = '0.1.0'
 
 export {
   DEFAULT_VOICE_STT_MODEL,
-  ERR_MLX_VOICE_NOT_IMPLEMENTED,
+  extractSpeakableClauses,
   VoiceSession,
-  createVoiceSession
+  createVoiceSession,
+  runDuplexStream
 } from './lib/session.js'
 
 export {

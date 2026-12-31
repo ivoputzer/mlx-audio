@@ -66,9 +66,10 @@ const WORKSPACES = [
   {
     dir: 'packages/voice',
     name: 'mlx-voice',
-    version: '0.0.0-draft.1',
+    version: '0.1.0',
     entrypoints: [
       ['mlx-voice', 'index.d.ts'],
+      ['mlx-voice/session', 'lib/session.d.ts'],
       ['mlx-voice/cli', 'lib/cli.d.ts']
     ],
     privatePath: 'mlx-voice/lib/session.js',

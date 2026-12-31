@@ -23,9 +23,11 @@ import {
 import { VADStream, detectSpeechSegments } from 'mlx-vad'
 import {
   WhisperTokenizer,
+  dtw,
   formatSrt,
   formatTimestamp,
-  formatVtt
+  formatVtt,
+  medianFilter
 } from 'mlx-stt'
 import {
   KokoroTokenizer,
@@ -33,6 +35,7 @@ import {
   phonemize,
   splitTextIntoChunks
 } from 'mlx-tts'
+import { extractSpeakableClauses, runDuplexStream } from 'mlx-voice'
 
 function createMulberry32 (seed) {
   let t = seed >>> 0
@@ -223,6 +226,65 @@ export default async function * () {
         const chIds = sharedKokoroTokenizer.encode(ch.phonemes, { addSpecialTokens: false })
         assert.ok(chIds.length >= 1 && chIds.length <= maxPhonemes)
       }
+
+      const G2P_COMPOUND_POOL = ['pipeline', 'codebase', 'runtime', 'safetensors', 'livestream', 'guideline']
+      const compoundSample = pick(rng, G2P_COMPOUND_POOL)
+      const compoundIpa = phonemize(compoundSample)
+      assert.equal(sharedKokoroTokenizer.decode(sharedKokoroTokenizer.encode(compoundIpa)), compoundIpa)
+
+      // 8. Cross-attention DTW monotonic path & medianFilter invariants
+      const dtwRows = randInt(rng, 1, 10)
+      const dtwCols = randInt(rng, 1, 16)
+      const rawMat = new Float32Array(dtwRows * dtwCols)
+      for (let i = 0; i < rawMat.length; i++) {
+        rawMat[i] = (rng() * 6.0) - 3.0
+      }
+      const filtWidth = pick(rng, [1, 3, 5, 7])
+      const smoothed = medianFilter({ data: rawMat, rows: dtwRows, cols: dtwCols }, filtWidth)
+      assert.equal(smoothed.data.length, dtwRows * dtwCols)
+      const dtwPath = dtw(smoothed)
+      assert.equal(dtwPath.textIndices[0], 0)
+      assert.equal(dtwPath.timeIndices[0], 0)
+      assert.equal(dtwPath.textIndices[dtwPath.textIndices.length - 1], dtwRows - 1)
+      assert.equal(dtwPath.timeIndices[dtwPath.timeIndices.length - 1], dtwCols - 1)
+      for (let k = 1; k < dtwPath.textIndices.length; k++) {
+        assert.ok(dtwPath.textIndices[k] >= dtwPath.textIndices[k - 1])
+        assert.ok(dtwPath.timeIndices[k] >= dtwPath.timeIndices[k - 1])
+      }
+
+      // 9. Duplex streaming sentence-clause splitter & arbitrary byte-chunk duplex pipeline invariants
+      let accClauses = []
+      let remBuf = ''
+      let cursor = 0
+      while (cursor < rawProse.length) {
+        const step = randInt(rng, 1, 9)
+        remBuf += rawProse.slice(cursor, cursor + step)
+        cursor += step
+        const splitRes = extractSpeakableClauses(remBuf, false)
+        accClauses.push(...splitRes.clauses)
+        remBuf = splitRes.remaining
+      }
+      accClauses = [...accClauses, ...extractSpeakableClauses(remBuf, true).clauses]
+      const oneshotClauses = extractSpeakableClauses(rawProse, true).clauses
+      assert.equal(accClauses.join(' ').replace(/\s+/g, ' '), oneshotClauses.join(' ').replace(/\s+/g, ' '))
+
+      // Stream vadSignal sliced at arbitrary odd byte offsets into runDuplexStream with 0 B leak
+      const pcmBytes = new Uint8Array(vadSignal.buffer, vadSignal.byteOffset, vadSignal.byteLength)
+      const oddByteChunks = []
+      let bPos = 0
+      while (bPos < pcmBytes.length) {
+        const bStep = randInt(rng, 3, 611)
+        oddByteChunks.push(pcmBytes.subarray(bPos, Math.min(pcmBytes.length, bPos + bStep)))
+        bPos += bStep
+      }
+      const duplexSummary = await runDuplexStream(oddByteChunks, {
+        inputFormat: 'f32le',
+        stt: () => 'fuzz turn.',
+        tts: async function * (t) {
+          yield { text: t, audio: new Float32Array(120), sampleRate: 24000 }
+        }
+      })
+      assert.ok(Array.isArray(duplexSummary.transcripts))
 
       clearMelFilterCache()
       clearCache()

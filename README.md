@@ -8,22 +8,21 @@
 [![version](https://img.shields.io/npm/v/mlx-audio.svg?style=flat-square&colorB=007EC6)](https://www.npmjs.com/package/mlx-audio)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square&colorB=007EC6)](https://spdx.org/licenses/MIT)
 
-Pure-JavaScript Apple Silicon audio DSP, voice activity detection, Whisper speech-to-text, Kokoro neural text-to-speech, and duplex voice monorepo for Node.js (`>= 24.0.0`), powered by **`mlx-core`** and **`mlx-nn`** on Metal Unified Memory.
+Pure-JavaScript Apple Silicon audio DSP, voice activity detection (spectral & stateful neural Silero), Moonshine & Whisper speech-to-text, Kokoro neural text-to-speech, and full-duplex voice monorepo for Node.js (`>= 24.0.0`), powered by **`mlx-core`** and **`mlx-nn`** on Metal Unified Memory.
 
 * **Zero External Runtime Dependencies**: Pure ES2026 `.js` + hand-authored `.d.ts` declarations across every package — zero C/C++ addons, zero `ffmpeg` install requirement, zero build steps.
-* **Apple Silicon Metal Accelerated**: Slaney log-Mel spectrograms (`80` & `128` bins), spectral voice activity detection, and Whisper (`tiny` through `large-v3-turbo`, FP16 / 8-bit / 4-bit quantized) execute directly on Apple Silicon GPU via `mlx-core` and `mlx-nn`.
-* **Deterministic Unified Memory (`0 B` Leak)**: Explicit `tidy()` / `asyncTidy()` graph scoping and `using` (`[Symbol.dispose]()`) model lifecycles across every encoder, cross-attention cache, and decoder step.
+* **Apple Silicon Metal Accelerated**: Slaney log-Mel spectrograms (`80` & `128` bins), spectral & neural Silero voice activity detection, Moonshine variable-length RoPE STT, Whisper (`tiny` through `large-v3-turbo`, FP16 / 8-bit / 4-bit quantized + cross-attention DTW word timestamps), and Kokoro-82M `24 kHz` neural TTS execute directly on Apple Silicon GPU via `mlx-core` and `mlx-nn`.
+* **Deterministic Unified Memory (`0 B` Leak)**: Explicit `tidy()` / `asyncTidy()` graph scoping and `using` (`[Symbol.dispose]()`) model lifecycles across every encoder, cross-attention cache, vocoder, and duplex voice turn.
 * **100.00% Test Coverage**: Every workspace maintains `100.00%` line, branch, and function coverage alongside seeded `yieldx` fuzzers and Python `mlx` differential parity checks.
 
 ## Architecture & Dependency Graph
 
-All internal dependencies form a strict 4-layer acyclic DAG (teal = live `v0.1.0` releases; dashed crimson-rose = `0.0.0-draft.1` Phase 3 duplex voice scaffold published under `--tag draft`):
+All internal dependencies form a strict 4-layer acyclic DAG across all 11 live `v0.1.0` workspaces:
 
 ```mermaid
 flowchart LR
   classDef base fill:#161b22,stroke:#6e7681,stroke-width:1.5px,color:#f0f6fc
   classDef live fill:#0d2b2a,stroke:#43a9a3,stroke-width:2px,color:#e6fffa
-  classDef draft fill:#2b1118,stroke:#ff335f,stroke-width:2px,stroke-dasharray:5 4,color:#ffeef2
 
   core(["mlx-core"]):::base
   nn(["mlx-nn"]):::base
@@ -32,7 +31,7 @@ flowchart LR
 
   stt["mlx-stt"]:::live
   tts["mlx-tts"]:::live
-  voice["mlx-voice (draft)"]:::draft
+  voice["mlx-voice"]:::live
 
   whisper["mlx-whisper"]:::live
   transcribe["mlx-transcribe"]:::live
@@ -49,7 +48,7 @@ flowchart LR
   nn & vad --> stt
   nn & audio --> tts
 
-  stt & tts -.-> voice
+  vad & stt & tts --> voice
 
   stt --> whisper & transcribe & metalStt
   tts --> kokoro & say & metalTts
@@ -60,8 +59,8 @@ flowchart LR
 | Package | Path | Version | Description |
 | :--- | :--- | :---: | :--- |
 | [`mlx-audio`](./packages/audio) | `packages/audio` | `0.1.0` | Zero-dep RIFF/WAVE PCM & float codec, windowed-sinc resampler, macOS `afconvert`/`afplay` media I/O, and Metal log-Mel filterbanks (`80` & `128` bins). |
-| [`mlx-vad`](./packages/vad) | `packages/vad` | `0.1.0` | Sub-millisecond Metal spectral + RMS energy voice activity detector, 30 s Whisper valley chunker, and streaming `VADStream`. |
-| [`mlx-stt`](./packages/stt) | `packages/stt` | `0.1.0` | Apple Silicon Whisper speech-to-text engine (FP16 / 8-bit / 4-bit, byte-BPE tokenizer, language detection, temperature fallback, SRT/VTT/JSON) & `mlx-stt` CLI. |
+| [`mlx-vad`](./packages/vad) | `packages/vad` | `0.1.0` | Sub-millisecond Metal spectral + RMS energy VAD, optional stateful neural `SileroVAD` (`16 kHz`/`8 kHz`), 30 s valley chunker, and streaming `VADStream`. |
+| [`mlx-stt`](./packages/stt) | `packages/stt` | `0.1.0` | Apple Silicon Moonshine & Whisper speech-to-text engine (FP16 / 8-bit / 4-bit, cross-attention DTW word timestamps, SRT/VTT/JSON) & `mlx-stt` CLI. |
 | [`mlx-whisper`](./seo/whisper) | `seo/whisper` | `0.1.0` | Whisper-focused facade & `npx mlx-whisper` CLI over `mlx-stt`. |
 | [`mlx-transcribe`](./seo/transcribe) | `seo/transcribe` | `0.1.0` | Ergonomic transcription facade & `npx mlx-transcribe` CLI over `mlx-stt`. |
 | [`metal-stt`](./seo/metal-stt) | `seo/metal-stt` | `0.1.0` | Hardware-branded Apple Metal STT alias & `npx metal-stt` CLI over `mlx-stt`. |
@@ -69,7 +68,7 @@ flowchart LR
 | [`mlx-kokoro`](./seo/kokoro) | `seo/kokoro` | `0.1.0` | `Kokoro-82M` neural TTS facade & `npx mlx-kokoro` CLI over `mlx-tts`. |
 | [`mlx-say`](./seo/say) | `seo/say` | `0.1.0` | Drop-in neural macOS `/usr/bin/say` facade & `npx mlx-say` CLI over `mlx-tts`. |
 | [`metal-tts`](./seo/metal-tts) | `seo/metal-tts` | `0.1.0` | Hardware-branded Apple Metal TTS alias & `npx metal-tts` CLI over `mlx-tts`. |
-| [`mlx-voice`](./packages/voice) | `packages/voice` | `0.0.0-draft.1` | Phase 3 duplex voice session orchestrator (`mlx-vad` + `mlx-stt` + `mlx-tts`) & `mlx-voice` CLI scaffold. |
+| [`mlx-voice`](./packages/voice) | `packages/voice` | `0.1.0` | Full-duplex conversational voice session orchestrator (`mlx-vad` + `mlx-stt` + `mlx-tts`) with streaming TTS & barge-in cancellation + `mlx-voice` CLI. |
 
 ## Quick Start
 
