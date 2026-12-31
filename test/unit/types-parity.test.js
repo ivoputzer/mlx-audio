@@ -7,12 +7,12 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '../..')
+const ROOT_PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 
 const WORKSPACES = [
   {
     dir: 'packages/audio',
     name: 'mlx-audio',
-    version: '0.1.0',
     entrypoints: [
       ['mlx-audio', 'index.d.ts'],
       ['mlx-audio/wav', 'lib/wav.d.ts'],
@@ -25,7 +25,6 @@ const WORKSPACES = [
   {
     dir: 'packages/vad',
     name: 'mlx-vad',
-    version: '0.1.0',
     entrypoints: [
       ['mlx-vad', 'index.d.ts'],
       ['mlx-vad/silero', 'lib/silero.d.ts']
@@ -35,7 +34,6 @@ const WORKSPACES = [
   {
     dir: 'packages/stt',
     name: 'mlx-stt',
-    version: '0.1.0',
     entrypoints: [
       ['mlx-stt', 'index.d.ts'],
       ['mlx-stt/whisper', 'lib/whisper.d.ts'],
@@ -50,7 +48,6 @@ const WORKSPACES = [
   {
     dir: 'packages/tts',
     name: 'mlx-tts',
-    version: '0.1.0',
     entrypoints: [
       ['mlx-tts', 'index.d.ts'],
       ['mlx-tts/layers', 'lib/layers.d.ts'],
@@ -66,7 +63,6 @@ const WORKSPACES = [
   {
     dir: 'packages/voice',
     name: 'mlx-voice',
-    version: '0.1.0',
     entrypoints: [
       ['mlx-voice', 'index.d.ts'],
       ['mlx-voice/session', 'lib/session.d.ts'],
@@ -78,7 +74,6 @@ const WORKSPACES = [
   {
     dir: 'seo/whisper',
     name: 'mlx-whisper',
-    version: '0.1.0',
     entrypoints: [
       ['mlx-whisper', 'index.d.ts']
     ],
@@ -87,7 +82,6 @@ const WORKSPACES = [
   {
     dir: 'seo/moonshine',
     name: 'mlx-moonshine',
-    version: '0.1.0',
     entrypoints: [
       ['mlx-moonshine', 'index.d.ts']
     ],
@@ -96,7 +90,6 @@ const WORKSPACES = [
   {
     dir: 'seo/transcribe',
     name: 'mlx-transcribe',
-    version: '0.1.0',
     entrypoints: [
       ['mlx-transcribe', 'index.d.ts']
     ],
@@ -105,7 +98,6 @@ const WORKSPACES = [
   {
     dir: 'seo/metal-stt',
     name: 'metal-stt',
-    version: '0.1.0',
     entrypoints: [
       ['metal-stt', 'index.d.ts']
     ],
@@ -114,7 +106,6 @@ const WORKSPACES = [
   {
     dir: 'seo/kokoro',
     name: 'mlx-kokoro',
-    version: '0.1.0',
     entrypoints: [
       ['mlx-kokoro', 'index.d.ts']
     ],
@@ -123,7 +114,6 @@ const WORKSPACES = [
   {
     dir: 'seo/say',
     name: 'mlx-say',
-    version: '0.1.0',
     entrypoints: [
       ['mlx-say', 'index.d.ts']
     ],
@@ -132,7 +122,6 @@ const WORKSPACES = [
   {
     dir: 'seo/metal-tts',
     name: 'metal-tts',
-    version: '0.1.0',
     entrypoints: [
       ['metal-tts', 'index.d.ts']
     ],
@@ -140,9 +129,12 @@ const WORKSPACES = [
   }
 ]
 
-describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Parity (All 12 Workspaces)', () => {
-  it('enforces author, MIT license, OIDC repository.directory, files whitelist, and darwin-arm64 engines across all 12 workspaces', () => {
+const INTERNAL_WORKSPACE_NAMES = new Set(WORKSPACES.map(ws => ws.name))
+
+describe('Monorepo Package Metadata, Lockstep Version, Subpath Encapsulation, CLI Bins & .d.ts Parity (All 12 Workspaces)', () => {
+  it('enforces lockstep root version, internal dependency ranges, author, MIT license, OIDC repository.directory, files whitelist, and darwin-arm64 engines across all 12 workspaces', () => {
     assert.equal(WORKSPACES.length, 12)
+    assert.match(ROOT_PKG.version, /^\d+\.\d+\.\d+$/)
 
     for (const ws of WORKSPACES) {
       const wsRoot = path.join(ROOT, ws.dir)
@@ -150,7 +142,7 @@ describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Par
       const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
 
       assert.equal(pkg.name, ws.name)
-      assert.equal(pkg.version, ws.version)
+      assert.equal(pkg.version, ROOT_PKG.version, `${ws.name} version (${pkg.version}) must match root package.json (${ROOT_PKG.version})`)
       assert.equal(pkg.author, 'Ivo von Putzer Reibegg')
       assert.equal(pkg.license, 'MIT')
       assert.equal(pkg.type, 'module')
@@ -162,6 +154,16 @@ describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Par
         url: 'git+https://github.com/ivoputzer/mlx-audio.git',
         directory: ws.dir
       })
+
+      for (const [depName, depRange] of Object.entries(pkg.dependencies ?? {})) {
+        if (INTERNAL_WORKSPACE_NAMES.has(depName)) {
+          assert.equal(
+            depRange,
+            `^${ROOT_PKG.version}`,
+            `${ws.name} internal dependency "${depName}" (${depRange}) must match ^${ROOT_PKG.version}`
+          )
+        }
+      }
 
       assert.ok(Array.isArray(pkg.files) && pkg.files.length >= 4, `${ws.name} must define a files whitelist`)
       for (const entry of pkg.files) {
@@ -190,6 +192,9 @@ describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Par
 
       for (const [specifier, relDts] of ws.entrypoints) {
         const mod = await import(specifier)
+        if (relDts === 'index.d.ts') {
+          assert.equal(mod.version, ROOT_PKG.version, `Runtime version export of "${specifier}" must match root package.json`)
+        }
         const dtsPath = path.join(ROOT, ws.dir, relDts)
         const rawDts = fs.readFileSync(dtsPath, 'utf8')
 
@@ -269,9 +274,10 @@ describe('Monorepo Package Metadata, Subpath Encapsulation, CLI Bins & .d.ts Par
       if (!ws.bin) continue
       binCount++
       const [binName, relBin] = ws.bin
+      const wsPkg = JSON.parse(fs.readFileSync(path.join(ROOT, ws.dir, 'package.json'), 'utf8'))
       const absBin = path.join(ROOT, relBin)
       const out = execFileSync(process.execPath, [absBin, '--version'], { encoding: 'utf8' })
-      assert.equal(out, `${binName} v${ws.version}\n`)
+      assert.equal(out, `${binName} v${wsPkg.version}\n`)
 
       assert.throws(
         () => execFileSync(process.execPath, [absBin, '--bad-flag'], { encoding: 'utf8', stdio: 'pipe' }),

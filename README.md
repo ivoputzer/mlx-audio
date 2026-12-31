@@ -17,7 +17,7 @@ Pure-JavaScript Apple Silicon audio DSP, voice activity detection (spectral & st
 
 ## Architecture & Dependency Graph
 
-All internal dependencies form a strict 4-layer acyclic DAG across all 12 live `v0.1.0` workspaces:
+All internal dependencies form a strict 4-layer acyclic DAG across all 12 live `v0.3.0` workspaces:
 
 ```mermaid
 flowchart LR
@@ -59,18 +59,18 @@ flowchart LR
 
 | Package | Path | Version | Description |
 | :--- | :--- | :---: | :--- |
-| [`mlx-audio`](./packages/audio) | `packages/audio` | `0.1.0` | Zero-dep RIFF/WAVE PCM & float codec, windowed-sinc resampler, macOS `afconvert`/`afplay` media I/O, and Metal log-Mel filterbanks (`80` & `128` bins). |
-| [`mlx-vad`](./packages/vad) | `packages/vad` | `0.1.0` | Sub-millisecond Metal spectral + RMS energy VAD, optional stateful neural `SileroVAD` (`16 kHz`/`8 kHz`), 30 s valley chunker, and streaming `VADStream`. |
-| [`mlx-stt`](./packages/stt) | `packages/stt` | `0.1.0` | Apple Silicon Moonshine & Whisper speech-to-text engine (FP16 / 8-bit / 4-bit, cross-attention DTW word timestamps, SRT/VTT/JSON) & `mlx-stt` CLI. |
-| [`mlx-whisper`](./seo/whisper) | `seo/whisper` | `0.1.0` | Whisper-focused facade & `npx mlx-whisper` CLI over `mlx-stt`. |
-| [`mlx-moonshine`](./seo/moonshine) | `seo/moonshine` | `0.1.0` | Moonshine variable-length RoPE STT facade & `npx mlx-moonshine` CLI over `mlx-stt`. |
-| [`mlx-transcribe`](./seo/transcribe) | `seo/transcribe` | `0.1.0` | Ergonomic transcription facade & `npx mlx-transcribe` CLI over `mlx-stt`. |
-| [`metal-stt`](./seo/metal-stt) | `seo/metal-stt` | `0.1.0` | Hardware-branded Apple Metal STT alias & `npx metal-stt` CLI over `mlx-stt`. |
-| [`mlx-tts`](./packages/tts) | `packages/tts` | `0.1.0` | Apple Silicon neural text-to-speech (`Kokoro-82M` StyleTTS2 + ISTFTNet at `24 kHz`, zero-dep English G2P, streaming `AsyncGenerator`) & `mlx-tts` CLI. |
-| [`mlx-kokoro`](./seo/kokoro) | `seo/kokoro` | `0.1.0` | `Kokoro-82M` neural TTS facade & `npx mlx-kokoro` CLI over `mlx-tts`. |
-| [`mlx-say`](./seo/say) | `seo/say` | `0.1.0` | Drop-in neural macOS `/usr/bin/say` facade & `npx mlx-say` CLI over `mlx-tts`. |
-| [`metal-tts`](./seo/metal-tts) | `seo/metal-tts` | `0.1.0` | Hardware-branded Apple Metal TTS alias & `npx metal-tts` CLI over `mlx-tts`. |
-| [`mlx-voice`](./packages/voice) | `packages/voice` | `0.1.0` | Full-duplex conversational voice session orchestrator (`mlx-vad` + `mlx-stt` + `mlx-tts`) with streaming TTS & barge-in cancellation + `mlx-voice` CLI. |
+| [`mlx-audio`](./packages/audio) | `packages/audio` | `0.3.0` | Zero-dep RIFF/WAVE PCM & float codec, windowed-sinc resampler, macOS `afconvert`/`afplay` media I/O, and Metal log-Mel filterbanks (`80` & `128` bins). |
+| [`mlx-vad`](./packages/vad) | `packages/vad` | `0.3.0` | Sub-millisecond Metal spectral + RMS energy VAD, optional stateful neural `SileroVAD` (`16 kHz`/`8 kHz`), 30 s valley chunker, and streaming `VADStream`. |
+| [`mlx-stt`](./packages/stt) | `packages/stt` | `0.3.0` | Apple Silicon Moonshine & Whisper speech-to-text engine (FP16 / 8-bit / 4-bit, cross-attention DTW word timestamps, SRT/VTT/JSON) & `mlx-stt` CLI. |
+| [`mlx-whisper`](./seo/whisper) | `seo/whisper` | `0.3.0` | Whisper-focused facade & `npx mlx-whisper` CLI over `mlx-stt`. |
+| [`mlx-moonshine`](./seo/moonshine) | `seo/moonshine` | `0.3.0` | Moonshine variable-length RoPE STT facade & `npx mlx-moonshine` CLI over `mlx-stt`. |
+| [`mlx-transcribe`](./seo/transcribe) | `seo/transcribe` | `0.3.0` | Ergonomic transcription facade & `npx mlx-transcribe` CLI over `mlx-stt`. |
+| [`metal-stt`](./seo/metal-stt) | `seo/metal-stt` | `0.3.0` | Hardware-branded Apple Metal STT alias & `npx metal-stt` CLI over `mlx-stt`. |
+| [`mlx-tts`](./packages/tts) | `packages/tts` | `0.3.0` | Apple Silicon neural text-to-speech (`Kokoro-82M` StyleTTS2 + ISTFTNet at `24 kHz`, zero-dep English G2P, streaming `AsyncGenerator`) & `mlx-tts` CLI. |
+| [`mlx-kokoro`](./seo/kokoro) | `seo/kokoro` | `0.3.0` | `Kokoro-82M` neural TTS facade & `npx mlx-kokoro` CLI over `mlx-tts`. |
+| [`mlx-say`](./seo/say) | `seo/say` | `0.3.0` | Drop-in neural macOS `/usr/bin/say` facade & `npx mlx-say` CLI over `mlx-tts`. |
+| [`metal-tts`](./seo/metal-tts) | `seo/metal-tts` | `0.3.0` | Hardware-branded Apple Metal TTS alias & `npx metal-tts` CLI over `mlx-tts`. |
+| [`mlx-voice`](./packages/voice) | `packages/voice` | `0.3.0` | Full-duplex conversational voice session orchestrator (`mlx-vad` + `mlx-stt` + `mlx-tts`) with streaming TTS & barge-in cancellation + `mlx-voice` CLI. |
 
 ## Quick Start
 

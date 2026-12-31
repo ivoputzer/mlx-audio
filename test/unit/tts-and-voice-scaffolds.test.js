@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 import { describe, it, before, after } from 'node:test'
 import { MLXError, array, clearCache, evalSync, memorySnapshot, tidy } from 'mlx-core'
 import {
@@ -17,6 +18,8 @@ import * as ttsCliSubpath from 'mlx-tts/cli'
 import * as mlxKokoro from 'mlx-kokoro'
 import * as mlxSay from 'mlx-say'
 import * as metalTts from 'metal-tts'
+
+const EXPECTED_TTS_VERSION = createRequire(import.meta.url)('../../packages/tts/package.json').version
 
 function createCaptureIo () {
   let out = ''
@@ -50,7 +53,7 @@ describe('TTS Facades & CLI Contract', () => {
   })
 
   it('exposes matching barrel and subpath exports and validates Kokoro contract inputs', async () => {
-    assert.equal(ttsVersion, '0.1.0')
+    assert.equal(ttsVersion, EXPECTED_TTS_VERSION)
     assert.equal(DEFAULT_KOKORO_MODEL, 'mlx-community/Kokoro-82M-bf16')
     assert.equal(DEFAULT_KOKORO_VOICE, 'af_heart')
     assert.equal(KOKORO_SAMPLE_RATE, 24000)
@@ -61,13 +64,13 @@ describe('TTS Facades & CLI Contract', () => {
     assert.equal(ttsCliSubpath.runTtsCli, runTtsCli)
 
     // Facade workspace re-export parity
-    assert.equal(mlxKokoro.version, '0.1.0')
+    assert.equal(mlxKokoro.version, EXPECTED_TTS_VERSION)
     assert.equal(mlxKokoro.KokoroModel, KokoroModel)
     assert.equal(mlxKokoro.synthesizeKokoro, synthesizeKokoro)
     assert.equal(mlxKokoro.loadKokoro, loadKokoro)
-    assert.equal(mlxSay.version, '0.1.0')
+    assert.equal(mlxSay.version, EXPECTED_TTS_VERSION)
     assert.equal(mlxSay.synthesize, synthesize)
-    assert.equal(metalTts.version, '0.1.0')
+    assert.equal(metalTts.version, EXPECTED_TTS_VERSION)
     assert.equal(metalTts.synthesize, synthesize)
 
     // Input validation guards
@@ -90,7 +93,7 @@ describe('TTS Facades & CLI Contract', () => {
 
     const verCap = createCaptureIo()
     assert.equal(await runTtsCli(['-V'], verCap.io), 0)
-    assert.equal(verCap.getOut(), 'mlx-tts v0.1.0\n')
+    assert.equal(verCap.getOut(), `mlx-tts v${EXPECTED_TTS_VERSION}\n`)
 
     const badCap = createCaptureIo()
     assert.equal(await runTtsCli(['--invalid-flag'], badCap.io), 1)
@@ -108,7 +111,7 @@ describe('TTS Facades & CLI Contract', () => {
     process.stderr.write = chunk => { errBuf += String(chunk); return true }
     try {
       assert.equal(await runTtsCli(['--version']), 0)
-      assert.ok(stdBuf.includes('v0.1.0'))
+      assert.ok(stdBuf.includes(`v${EXPECTED_TTS_VERSION}`))
       assert.equal(await runTtsCli(['Hello', '--no-play', '-m', '/nonexistent/kokoro-path']), 1)
       assert.ok(errBuf.length > 0)
     } finally {

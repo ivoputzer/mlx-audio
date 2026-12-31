@@ -1,6 +1,6 @@
 {
   "name": "mlx-audio",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Zero-dependency RIFF/WAVE audio codec, windowed-sinc resampler, macOS afconvert/afplay bridge, and Apple Silicon Metal log-Mel spectrogram DSP on mlx-core.",
   "license": "MIT",
   "author": "Ivo von Putzer Reibegg",

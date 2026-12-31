@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { MLXError } from 'mlx-core'
@@ -10,7 +11,7 @@ import {
   runDuplexStream
 } from './session.js'
 
-const VERSION = '0.1.0'
+const { version: VERSION } = createRequire(import.meta.url)('../package.json')
 const CHUNK_SAMPLES = 1600
 
 function buildHelpText (binName) {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 import { describe, it, before, after } from 'node:test'
 import { MLXError, array, clearCache, evalSync, memorySnapshot, tidy } from 'mlx-core'
 import {
@@ -59,7 +60,8 @@ describe('mlx-vad Metal spectral + RMS voice activity detection & streaming chun
   })
 
   it('validates all option and sample input guards cleanly', () => {
-    assert.equal(version, '0.1.0')
+    const expectedVersion = createRequire(import.meta.url)('../../packages/vad/package.json').version
+    assert.equal(version, expectedVersion)
     assert.throws(() => detectSpeechSegments([1, 2]), MLXError)
     assert.throws(() => detectSpeechSegments(new Float32Array(10), 'bad'), MLXError)
     assert.throws(() => detectSpeechSegments(new Float32Array(10), null), MLXError)

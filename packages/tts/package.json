@@ -1,6 +1,6 @@
 {
   "name": "mlx-tts",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Apple Silicon neural text-to-speech engine (Kokoro-82M StyleTTS2 + ISTFTNet) and CLI for Node.js, built on mlx-core, mlx-nn, and mlx-audio.",
   "license": "MIT",
   "author": "Ivo von Putzer Reibegg",
@@ -77,7 +77,7 @@
     "vocoder"
   ],
   "dependencies": {
-    "mlx-audio": "^0.1.0",
+    "mlx-audio": "^0.3.0",
     "mlx-core": "^1.1.0",
     "mlx-nn": "^0.1.0"
   }

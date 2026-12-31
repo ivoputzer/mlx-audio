@@ -1,6 +1,6 @@
 {
   "name": "mlx-stt",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Apple Silicon speech-to-text engine (Whisper & Moonshine, FP16/8-bit/4-bit quantized), tokenizers, subtitle formatters, and CLI built on mlx-core and mlx-nn.",
   "license": "MIT",
   "author": "Ivo von Putzer Reibegg",
@@ -77,7 +77,7 @@
   "dependencies": {
     "mlx-core": "^1.1.0",
     "mlx-nn": "^0.1.0",
-    "mlx-audio": "^0.1.0",
-    "mlx-vad": "^0.1.0"
+    "mlx-audio": "^0.3.0",
+    "mlx-vad": "^0.3.0"
   }
 }

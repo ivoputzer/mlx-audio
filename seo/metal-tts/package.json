@@ -1,6 +1,6 @@
 {
   "name": "metal-tts",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Apple Silicon Metal GPU neural text-to-speech engine and CLI for Node.js, powered by mlx-tts, mlx-nn, and mlx-core.",
   "license": "MIT",
   "author": "Ivo von Putzer Reibegg",
@@ -52,6 +52,6 @@
     "speech-synthesis"
   ],
   "dependencies": {
-    "mlx-tts": "^0.1.0"
+    "mlx-tts": "^0.3.0"
   }
 }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
@@ -15,7 +16,8 @@ import * as tokSubpath from 'mlx-stt/tokenizer'
 
 describe('mlx-stt Whisper byte-level BPE & timestamp tokenizer', () => {
   it('exposes matching barrel and subpath exports and 100 Whisper language codes', () => {
-    assert.equal(version, '0.1.0')
+    const expectedVersion = createRequire(import.meta.url)('../../packages/stt/package.json').version
+    assert.equal(version, expectedVersion)
     assert.equal(tokSubpath.WhisperTokenizer, WhisperTokenizer)
     assert.equal(tokSubpath.WHISPER_LANGUAGES, WHISPER_LANGUAGES)
     assert.equal(tokSubpath.resolveLanguageCode, resolveLanguageCode)

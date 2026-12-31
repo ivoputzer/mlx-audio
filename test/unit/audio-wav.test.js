@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
@@ -97,7 +98,8 @@ function buildCustomWav ({
 
 describe('mlx-audio RIFF/WAVE codec & internal validators', () => {
   it('exposes matching barrel and subpath exports', () => {
-    assert.equal(version, '0.1.0')
+    const expectedVersion = createRequire(import.meta.url)('../../packages/audio/package.json').version
+    assert.equal(version, expectedVersion)
     assert.equal(wavSubpath.decodeWav, decodeWav)
     assert.equal(wavSubpath.encodeWav, encodeWav)
     assert.equal(wavSubpath.loadWav, loadWav)

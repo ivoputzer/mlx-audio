@@ -1,8 +1,9 @@
+import { createRequire } from 'node:module'
 import { parseArgs } from 'node:util'
 import { DEFAULT_KOKORO_MODEL, DEFAULT_KOKORO_VOICE } from './kokoro.js'
 import { synthesize } from './synthesize.js'
 
-const VERSION = '0.1.0'
+const { version: VERSION } = createRequire(import.meta.url)('../package.json')
 
 function buildHelpText (binName, defaultModel) {
   return `Usage: ${binName} [options] "<text>"

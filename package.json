@@ -1,6 +1,6 @@
 {
   "name": "mlx-audio-monorepo",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Apple Silicon speech-to-text, neural text-to-speech, duplex voice, voice activity detection, and Metal GPU audio DSP monorepo for Node.js, built on mlx-core and mlx-nn.",
   "license": "MIT",

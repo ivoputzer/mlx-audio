@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
@@ -733,8 +734,9 @@ describe('mlx-stt Moonshine Variable-Length RoPE STT & Unified Auto-Dispatch', (
   })
 
   it('exposes mlx-moonshine facade exports and defaults CLI --model to DEFAULT_MOONSHINE_MODEL', async () => {
+    const expectedVersion = createRequire(import.meta.url)('../../seo/moonshine/package.json').version
     assert.equal(DEFAULT_MOONSHINE_MODEL, 'moonshine-ai/moonshine-tiny')
-    assert.equal(moonshineFacade.version, '0.1.0')
+    assert.equal(moonshineFacade.version, expectedVersion)
     assert.equal(moonshineFacade.DEFAULT_MOONSHINE_MODEL, DEFAULT_MOONSHINE_MODEL)
     assert.equal(moonshineFacade.Moonshine, Moonshine)
     assert.equal(moonshineFacade.loadMoonshine, loadMoonshine)

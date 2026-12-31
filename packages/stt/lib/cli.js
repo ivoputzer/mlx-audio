@@ -1,11 +1,12 @@
 import fs from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { MLXError } from 'mlx-core'
 import { formatTranscription } from './format.js'
 import { transcribe } from './transcribe.js'
 
-const VERSION = '0.1.0'
+const { version: VERSION } = createRequire(import.meta.url)('../package.json')
 const DEFAULT_MODEL = 'mlx-community/whisper-large-v3-turbo'
 
 function buildHelpText (binName, defaultModel) {

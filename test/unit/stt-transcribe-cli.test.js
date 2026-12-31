@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it, before, after } from 'node:test'
@@ -479,9 +480,10 @@ describe('mlx-stt subtitle formatters, language detector, transcribe() & CLI', (
       assert.equal(await runCli(['--help'], helpCap.io, { binName: 'mlx-stt' }), 0)
       assert.ok(helpCap.getOut().includes('Usage: mlx-stt'))
 
+      const expectedVersion = createRequire(import.meta.url)('../../packages/stt/package.json').version
       const verCap = captureIo()
       assert.equal(await runCli(['-v'], verCap.io), 0)
-      assert.equal(verCap.getOut(), 'mlx-stt v0.1.0\n')
+      assert.equal(verCap.getOut(), `mlx-stt v${expectedVersion}\n`)
 
       // Invalid CLI flag, missing positional, NUL path, NUL --output, bad --format
       const badFlag = captureIo()
@@ -550,7 +552,7 @@ describe('mlx-stt subtitle formatters, language detector, transcribe() & CLI', (
       process.stderr.write = chunk => { errCaptured += String(chunk); return true }
       try {
         assert.equal(await runCli(['--version']), 0)
-        assert.ok(stdCaptured.includes('v0.1.0'))
+        assert.ok(stdCaptured.includes(`v${expectedVersion}`))
 
         assert.equal(
           await runCli(['missing.wav'], {}, {

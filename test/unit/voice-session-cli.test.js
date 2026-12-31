@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it, before, after } from 'node:test'
@@ -94,7 +95,9 @@ const MINI_KOKORO_CFG = Object.freeze({
   }
 })
 
-describe('mlx-voice Full-Duplex VoiceSession, Streaming Sentence TTS, Barge-In & CLI (v0.1.0)', () => {
+const EXPECTED_VOICE_VERSION = createRequire(import.meta.url)('../../packages/voice/package.json').version
+
+describe('mlx-voice Full-Duplex VoiceSession, Streaming Sentence TTS, Barge-In & CLI', () => {
   let baseMem = 0
 
   before(() => {
@@ -111,7 +114,7 @@ describe('mlx-voice Full-Duplex VoiceSession, Streaming Sentence TTS, Barge-In &
   })
 
   it('extracts speakable streaming clauses and validates VoiceSession constructor & lifecycle guards', async () => {
-    assert.equal(version, '0.1.0')
+    assert.equal(version, EXPECTED_VOICE_VERSION)
     assert.equal(DEFAULT_VOICE_STT_MODEL, 'mlx-community/whisper-large-v3-turbo')
     assert.equal(voiceRoot.VoiceSession, VoiceSession)
     assert.equal(voiceRoot.VoiceSession, sessionSubpath.VoiceSession)
@@ -631,7 +634,7 @@ describe('mlx-voice Full-Duplex VoiceSession, Streaming Sentence TTS, Barge-In &
 
       const verCap = createCaptureIo()
       assert.equal(await runVoiceCli(['--version'], verCap.io), 0)
-      assert.equal(verCap.getOut(), 'mlx-voice v0.1.0\n')
+      assert.equal(verCap.getOut(), `mlx-voice v${EXPECTED_VOICE_VERSION}\n`)
 
       // CLI argument validation errors
       assert.equal(await runVoiceCli(['--bad-flag'], createCaptureIo().io), 1)
@@ -718,7 +721,7 @@ describe('mlx-voice Full-Duplex VoiceSession, Streaming Sentence TTS, Barge-In &
       process.stderr.write = c => { errBuf += String(c); return true }
       try {
         assert.equal(await runVoiceCli(['-v']), 0)
-        assert.ok(stdBuf.includes('v0.1.0'))
+        assert.ok(stdBuf.includes(`v${EXPECTED_VOICE_VERSION}`))
         assert.equal(await runVoiceCli(['--bad']), 1)
         assert.ok(errBuf.length > 0)
       } finally {
