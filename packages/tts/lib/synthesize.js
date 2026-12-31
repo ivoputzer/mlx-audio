@@ -62,6 +62,8 @@ async function resolveKokoroInstance (opts, fnName) {
     const loaded = await loadKokoro(opts.model ?? DEFAULT_KOKORO_MODEL, {
       revision: opts.revision,
       cacheDir: opts.cacheDir,
+      voiceDir: opts.voiceDir,
+      voicePath: opts.voicePath,
       dtype: opts.dtype
     })
     return { model: loaded, ownsModel: true }
@@ -175,6 +177,8 @@ export async function * synthesizeStream (text, options = {}) {
       const { text: chunkText, phonemes: chunkIpa } = chunks[i]
       const audio = await model.synthesizePhonemes(chunkIpa, {
         voice,
+        voiceDir: opts.voiceDir,
+        voicePath: opts.voicePath,
         speed,
         seed: seed + i
       })

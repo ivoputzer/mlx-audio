@@ -491,8 +491,71 @@ describe('mlx-stt subtitle formatters, language detector, transcribe() & CLI', (
       assert.ok(badFlag.getErr().includes('Unknown option'))
 
       const noPos = captureIo()
-      assert.equal(await runCli([], noPos.io), 1)
-      assert.ok(noPos.getErr().includes('expected exactly 1'))
+      const prevTty = process.stdin.isTTY
+      Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true })
+      try {
+        assert.equal(await runCli([], noPos.io), 1)
+        assert.ok(noPos.getErr().includes('expected'))
+
+        const dashNoPipe = captureIo()
+        assert.equal(await runCli(['-'], dashNoPipe.io), 1)
+        assert.ok(dashNoPipe.getErr().includes('requires piped audio'))
+      } finally {
+        Object.defineProperty(process.stdin, 'isTTY', { value: prevTty, configurable: true })
+      }
+
+      const tooManyPos = captureIo()
+      assert.equal(await runCli(['a.wav', 'b.wav'], tooManyPos.io), 1)
+      assert.ok(tooManyPos.getErr().includes('at most 1'))
+
+      // Piped stdin via "-" and implicit non-TTY stdin (Uint8Array & string chunks) + custom config.version
+      let pipedBuf = null
+      const pipeCap = captureIo()
+      pipeCap.io.stdin = (async function * () {
+        yield new Uint8Array([82, 73, 70, 70])
+        yield 'WAVE'
+      })()
+      assert.equal(
+        await runCli(['-'], pipeCap.io, {
+          version: '9.9.9',
+          transcribeImpl: async input => {
+            pipedBuf = input
+            return 'from stdin\n'
+          }
+        }),
+        0
+      )
+      assert.ok(pipedBuf instanceof Uint8Array && pipedBuf.byteLength === 8)
+      assert.equal(pipeCap.getOut(), 'from stdin\n')
+
+      const customVerCap = captureIo()
+      assert.equal(await runCli(['-v'], customVerCap.io, { binName: 'mlx-whisper', version: '0.3.9' }), 0)
+      assert.equal(customVerCap.getOut(), 'mlx-whisper v0.3.9\n')
+
+      // Implicit process.stdin when non-TTY and io.stdin is omitted
+      const origStdinDesc = Object.getOwnPropertyDescriptor(process, 'stdin')
+      const fakeProcStdin = {
+        isTTY: false,
+        async * [Symbol.asyncIterator] () {
+          yield new Uint8Array([1, 2, 3, 4])
+        }
+      }
+      Object.defineProperty(process, 'stdin', { value: fakeProcStdin, configurable: true })
+      try {
+        const implicitCap = captureIo()
+        assert.equal(
+          await runCli([], implicitCap.io, {
+            transcribeImpl: async input => {
+              assert.equal(input.byteLength, 4)
+              return 'implicit ok\n'
+            }
+          }),
+          0
+        )
+        assert.equal(implicitCap.getOut(), 'implicit ok\n')
+      } finally {
+        if (origStdinDesc) Object.defineProperty(process, 'stdin', origStdinDesc)
+      }
 
       const nulIn = captureIo()
       assert.equal(await runCli(['bad\0.wav'], nulIn.io), 1)

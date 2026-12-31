@@ -23,6 +23,8 @@ export interface LoadAudioOptions {
   taps?: number
   /** Source sample rate in Hz when passing raw `Float32Array` samples (`sampleRate` default). */
   inputSampleRate?: number
+  /** Optional `AbortSignal` to cancel active `/usr/bin/afconvert` transcoding. */
+  signal?: AbortSignal | null
   /** Injectable `child_process.execFile` override for deterministic testing. */
   execFileImpl?: ExecFileImpl
 }
@@ -33,7 +35,7 @@ export interface PlayAudioOptions {
   /** Interleaved channel count when playing raw `Float32Array` audio (`1` default). */
   channels?: number
   /** Optional `AbortSignal` to cancel active `/usr/bin/afplay` playback. */
-  signal?: AbortSignal
+  signal?: AbortSignal | null
   /** Injectable `child_process.spawn` override for deterministic testing. */
   spawnImpl?: SpawnImpl
 }

@@ -15,6 +15,7 @@ export interface VoiceCliIo {
 
 export interface RunVoiceCliConfig {
   binName?: string
+  version?: string
   onTurn?: VoiceOnTurnHandler
   sessionOptions?: Partial<VoiceSessionOptions>
   loadAudioImpl?: (input: string, options?: { sampleRate?: number; mono?: boolean }) => Promise<LoadAudioResult>

@@ -162,6 +162,14 @@ const TIKTOKEN_MERGE_COUNT = 50000
 const BUILTIN_TIKTOKEN_CACHE = Object.create(null)
 let rawTiktokenBundle = null
 
+export function clearWhisperTokenizerCache () {
+  rawTiktokenBundle = null
+  const keys = Object.keys(BUILTIN_TIKTOKEN_CACHE)
+  for (let i = 0; i < keys.length; i++) {
+    delete BUILTIN_TIKTOKEN_CACHE[keys[i]]
+  }
+}
+
 function getBuiltinTiktokenTables (kind) {
   const cached = BUILTIN_TIKTOKEN_CACHE[kind]
   if (cached !== undefined) {

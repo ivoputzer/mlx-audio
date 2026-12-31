@@ -142,9 +142,11 @@ export interface VoiceTurnResult {
   audioChunks: VoiceAudioOutputEvent[]
 }
 
+export type DuplexInputFormat = 'f32le' | 's16le' | 'wav'
+
 export interface RunDuplexStreamOptions extends VoiceSessionOptions {
   session?: VoiceSession | null
-  inputFormat?: 'f32le' | 's16le'
+  inputFormat?: DuplexInputFormat
   yieldBetweenChunks?: boolean
 }
 

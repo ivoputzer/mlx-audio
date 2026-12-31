@@ -309,6 +309,19 @@ describe('mlx-vad Stateful Neural SileroVAD, Safetensors Loader & Unified Pipeli
       using loadedWeights8 = await loadSileroVad(dirWeights, { sampleRate: 8000 })
       using loadedDirect8 = await loadSileroVad(path.join(dirWeights, 'weights.safetensors'), { sampleRate: 8000 })
 
+      // Verify leading `~/...` and `~` home expansion before direct .safetensors file check
+      const prevHome = process.env.HOME
+      process.env.HOME = dirWeights
+      try {
+        using loadedTilde8 = await loadSileroVad('~/weights.safetensors', { sampleRate: 8000 })
+        using loadedBareTilde = await loadSileroVad('~', { sampleRate: 8000 })
+        assert.equal(loadedTilde8.sampleRate, 8000)
+        assert.equal(loadedBareTilde.sampleRate, 8000)
+      } finally {
+        if (prevHome === undefined) delete process.env.HOME
+        else process.env.HOME = prevHome
+      }
+
       assert.equal(loaded16.sampleRate, 16000)
       assert.equal(loadedNamed.sampleRate, 16000)
       assert.equal(loadedWeights8.sampleRate, 8000)

@@ -10,6 +10,7 @@ export interface TtsCliIo {
 
 export interface RunTtsCliConfig {
   binName?: string
+  version?: string
   defaultModel?: string
   modelInstance?: KokoroModel | TtsPipeline | null
 }

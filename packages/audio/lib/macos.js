@@ -47,26 +47,67 @@ function resampleDecoded (samples, channels, fromRate, toRate, taps) {
   return interleaved
 }
 
-function runAfconvert (execFileFn, srcPath, dstPath, sampleRate) {
+function validateOptionalSignal (signal, fnName) {
+  if (signal === undefined || signal === null) {
+    return null
+  }
+  if (typeof signal !== 'object' || typeof signal.aborted !== 'boolean' || typeof signal.addEventListener !== 'function') {
+    throw new MLXError(ERR_CODES.INVALID_ARG, `${fnName}() signal must be an AbortSignal`)
+  }
+  return signal
+}
+
+function createProcessScopedSignal (userSignal) {
+  const sigController = new AbortController()
+  const onSigint = () => sigController.abort(new Error('Interrupted by SIGINT'))
+  const onSigterm = () => sigController.abort(new Error('Terminated by SIGTERM'))
+  process.once('SIGINT', onSigint)
+  process.once('SIGTERM', onSigterm)
+  const signal = userSignal !== null
+    ? AbortSignal.any([userSignal, sigController.signal])
+    : sigController.signal
+  const detach = () => {
+    process.removeListener('SIGINT', onSigint)
+    process.removeListener('SIGTERM', onSigterm)
+  }
+  return { signal, detach }
+}
+
+function runAfconvert (execFileFn, srcPath, dstPath, sampleRate, signal) {
   const args = ['-f', 'WAVE', '-d', `LEF32@${sampleRate}`, srcPath, dstPath]
-  return new Promise((resolve, reject) => {
-    execFileFn('/usr/bin/afconvert', args, { shell: false, windowsHide: true }, (err, _stdout, stderr) => {
-      if (err) {
-        const detail = typeof stderr === 'string' && stderr.trim().length > 0
-          ? stderr.trim()
-          : err.message
-        reject(
-          new MLXError(
-            ERR_CODES.IO,
-            `loadAudio() afconvert failed for "${srcPath}": ${detail}`,
-            { cause: err }
-          )
+  const { promise, resolve, reject } = Promise.withResolvers()
+  let settled = false
+  let child = null
+
+  const onAbort = () => {
+    settled = true
+    child?.kill?.('SIGTERM')
+    reject(new MLXError(ERR_CODES.IO, 'loadAudio() afconvert aborted'))
+  }
+
+  signal.addEventListener('abort', onAbort, { once: true })
+
+  child = execFileFn('/usr/bin/afconvert', args, { shell: false, windowsHide: true }, (err, _stdout, stderr) => {
+    signal.removeEventListener('abort', onAbort)
+    if (settled) return
+    settled = true
+    if (err) {
+      const detail = typeof stderr === 'string' && stderr.trim().length > 0
+        ? stderr.trim()
+        : err.message
+      reject(
+        new MLXError(
+          ERR_CODES.IO,
+          `loadAudio() afconvert failed for "${srcPath}": ${detail}`,
+          { cause: err }
         )
-        return
-      }
-      resolve()
-    })
+      )
+      return
+    }
+    resolve()
   })
+
+  return promise
 }
 
 export async function loadAudio (input, options = {}) {
@@ -80,10 +121,14 @@ export async function loadAudio (input, options = {}) {
   const taps = opts.taps === undefined
     ? 32
     : assertPositiveInt(opts.taps, 'loadAudio', 'taps')
+  const userSignal = validateOptionalSignal(opts.signal, 'loadAudio')
   const execFileFn = opts.execFileImpl === undefined ? defaultExecFile : opts.execFileImpl
 
   if (typeof execFileFn !== 'function') {
     throw new MLXError(ERR_CODES.INVALID_ARG, 'loadAudio() execFileImpl must be a function')
+  }
+  if (userSignal?.aborted) {
+    throw new MLXError(ERR_CODES.IO, 'loadAudio() aborted before start')
   }
 
   if (input instanceof Float32Array) {
@@ -142,8 +187,9 @@ export async function loadAudio (input, options = {}) {
   }
 
   const tmpWavPath = createTempWavPath('mlx-audio-decode')
+  const { signal: procSignal, detach } = createProcessScopedSignal(userSignal)
   try {
-    await runAfconvert(execFileFn, resolvedPath, tmpWavPath, sampleRate)
+    await runAfconvert(execFileFn, resolvedPath, tmpWavPath, sampleRate, procSignal)
     const decoded = await loadWav(tmpWavPath, { mono })
     const outSamples = resampleDecoded(decoded.samples, decoded.channels, decoded.sampleRate, sampleRate, taps)
     const numFrames = outSamples.length / decoded.channels
@@ -155,6 +201,7 @@ export async function loadAudio (input, options = {}) {
       duration: numFrames / sampleRate
     }
   } finally {
+    detach()
     await fs.rm(tmpWavPath, { force: true })
   }
 }
@@ -167,12 +214,9 @@ export async function playAudio (input, options = {}) {
   const channels = opts.channels === undefined
     ? 1
     : assertPositiveInt(opts.channels, 'playAudio', 'channels')
-  const signal = opts.signal
+  const userSignal = validateOptionalSignal(opts.signal, 'playAudio')
   const spawnFn = opts.spawnImpl === undefined ? defaultSpawn : opts.spawnImpl
 
-  if (signal !== undefined && (signal === null || typeof signal.aborted !== 'boolean' || typeof signal.addEventListener !== 'function')) {
-    throw new MLXError(ERR_CODES.INVALID_ARG, 'playAudio() signal must be an AbortSignal')
-  }
   if (typeof spawnFn !== 'function') {
     throw new MLXError(ERR_CODES.INVALID_ARG, 'playAudio() spawnImpl must be a function')
   }
@@ -187,62 +231,64 @@ export async function playAudio (input, options = {}) {
     targetPath = assertSafePath(input, 'playAudio', 'input')
   }
 
+  const { signal, detach } = createProcessScopedSignal(userSignal)
   try {
-    if (signal?.aborted) {
+    if (signal.aborted) {
       throw new MLXError(ERR_CODES.IO, 'playAudio() playback aborted before start')
     }
 
     if (tmpWavPath !== null) {
       await saveWav(tmpWavPath, input, { sampleRate, channels, bitDepth: 16 })
+      if (signal.aborted) {
+        throw new MLXError(ERR_CODES.IO, 'playAudio() playback aborted')
+      }
     }
 
-    await new Promise((resolve, reject) => {
-      let aborted = false
-      const child = spawnFn('/usr/bin/afplay', [targetPath], {
-        stdio: 'ignore',
-        shell: false
-      })
-
-      const onAbort = () => {
-        aborted = true
-        child.kill('SIGTERM')
-      }
-
-      if (signal !== undefined) {
-        signal.addEventListener('abort', onAbort, { once: true })
-      }
-
-      const cleanupListeners = () => {
-        if (signal !== undefined) {
-          signal.removeEventListener('abort', onAbort)
-        }
-      }
-
-      child.once('error', err => {
-        cleanupListeners()
-        reject(
-          new MLXError(
-            ERR_CODES.IO,
-            `playAudio() failed to launch afplay: ${err.message}`,
-            { cause: err }
-          )
-        )
-      })
-
-      child.once('close', code => {
-        cleanupListeners()
-        if (aborted) {
-          reject(new MLXError(ERR_CODES.IO, 'playAudio() playback aborted'))
-          return
-        }
-        if (code !== 0) {
-          reject(new MLXError(ERR_CODES.IO, `playAudio() afplay exited with status ${String(code)}`))
-          return
-        }
-        resolve()
-      })
+    const { promise, resolve, reject } = Promise.withResolvers()
+    let aborted = false
+    const child = spawnFn('/usr/bin/afplay', [targetPath], {
+      stdio: 'ignore',
+      shell: false
     })
+
+    const onAbort = () => {
+      aborted = true
+      child.kill('SIGTERM')
+    }
+
+    signal.addEventListener('abort', onAbort, { once: true })
+
+    const cleanupListeners = () => {
+      signal.removeEventListener('abort', onAbort)
+    }
+
+    child.once('error', err => {
+      cleanupListeners()
+      reject(
+        new MLXError(
+          ERR_CODES.IO,
+          `playAudio() failed to launch afplay: ${err.message}`,
+          { cause: err }
+        )
+      )
+    })
+
+    child.once('close', code => {
+      cleanupListeners()
+      if (aborted) {
+        reject(new MLXError(ERR_CODES.IO, 'playAudio() playback aborted'))
+        return
+      }
+      if (code !== 0) {
+        reject(new MLXError(ERR_CODES.IO, `playAudio() afplay exited with status ${String(code)}`))
+        return
+      }
+      resolve()
+    })
+
+    await promise
   } finally {
+    detach()
     if (tmpWavPath !== null) {
       await fs.rm(tmpWavPath, { force: true })
     }

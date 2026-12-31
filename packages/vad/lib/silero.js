@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import {
   ERR_CODES,
@@ -544,6 +545,12 @@ export function sanitizeSileroWeights (weights, options = {}) {
   return out
 }
 
+function expandHomePath (rawPath) {
+  if (rawPath === '~') return os.homedir()
+  if (rawPath.startsWith('~/')) return path.join(os.homedir(), rawPath.slice(2))
+  return rawPath
+}
+
 export async function loadSileroVad (repoOrPath, options = {}) {
   if (!isPlainObject(options)) {
     throw new MLXError(ERR_CODES.INVALID_ARG, 'loadSileroVad() options must be a plain object')
@@ -557,9 +564,14 @@ export async function loadSileroVad (repoOrPath, options = {}) {
 
   let weightSource = null
   let rawConfig = {}
+  const expandedPath = path.resolve(expandHomePath(repoOrPath))
 
-  if (repoOrPath.endsWith('.safetensors') && fs.existsSync(repoOrPath)) {
-    weightSource = repoOrPath
+  if (
+    expandedPath.endsWith('.safetensors') &&
+    fs.existsSync(expandedPath) &&
+    fs.statSync(expandedPath).isFile()
+  ) {
+    weightSource = expandedPath
   } else {
     const resolveOpts = {}
     if (options.revision !== undefined) resolveOpts.revision = options.revision

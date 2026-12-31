@@ -6,6 +6,7 @@ export {
   WHISPER_LANGUAGES,
   resolveLanguageCode,
   bytesToUnicode,
+  clearWhisperTokenizerCache,
   WhisperTokenizer
 } from './lib/tokenizer.js'
 

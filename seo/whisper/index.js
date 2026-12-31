@@ -16,9 +16,20 @@ export {
 } from 'mlx-stt/whisper'
 
 export {
+  SECONDS_PER_WHISPER_FRAME,
+  dtw,
+  medianFilter,
+  resolveAlignmentHeads,
+  splitTokensIntoWords,
+  alignCrossAttentionWords,
+  extractWhisperWordTimestamps
+} from 'mlx-stt/align'
+
+export {
   WHISPER_LANGUAGES,
   resolveLanguageCode,
   bytesToUnicode,
+  clearWhisperTokenizerCache,
   WhisperTokenizer,
   formatTimestamp,
   formatTxt,

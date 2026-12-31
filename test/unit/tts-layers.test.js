@@ -13,6 +13,7 @@ import {
   transpose
 } from 'mlx-core'
 import { randomNormal, randomSeed } from 'mlx-core/random'
+import { quantize } from 'mlx-nn'
 import * as ttsRoot from 'mlx-tts'
 import {
   AdaIN1d,
@@ -116,7 +117,7 @@ describe('mlx-tts/layers Isolated Vocoder & Recurrent Layers (WeightNorm, AdaIN,
         dilation: 2,
         groups: 1,
         bias: false,
-        eps: 1e-8,
+        eps: 1e-12,
         layout: 'NCL',
         dtype: 'float16'
       })
@@ -124,6 +125,11 @@ describe('mlx-tts/layers Isolated Vocoder & Recurrent Layers (WeightNorm, AdaIN,
       using yFp16 = convFp16(xFp16)
       assert.equal(yFp16.dtype, 'float16')
       assert.equal(yFp16.shape[1], 4)
+
+      // Direct pre-folded weight update transitions unfolded WeightNormConv1d cleanly
+      using preFolded = randomNormal([4, 3, 4], { dtype: 'float16' })
+      convFp16.update({ weight: preFolded }, { strict: true, disposeOld: true })
+      assert.equal(convFp16.isFolded, true)
     }
 
     // 3. WeightNormConvTranspose1d (groups=1 & groups=2 + foldWeightNorm parity + float16)
@@ -160,7 +166,7 @@ describe('mlx-tts/layers Isolated Vocoder & Recurrent Layers (WeightNorm, AdaIN,
         padding: 1,
         outputPadding: 1,
         bias: false,
-        eps: 1e-8,
+        eps: 1e-12,
         layout: 'NCL',
         dtype: 'float16'
       })
@@ -168,6 +174,10 @@ describe('mlx-tts/layers Isolated Vocoder & Recurrent Layers (WeightNorm, AdaIN,
       using yFp16 = deconvFp16(xFp16)
       assert.equal(yFp16.dtype, 'float16')
       assert.deepEqual(yFp16.shape, [1, 4, 13])
+
+      using preFoldedT = randomNormal([4, 4, 4], { dtype: 'float16' })
+      deconvFp16.update({ weight: preFoldedT }, { strict: true, disposeOld: true })
+      assert.equal(deconvFp16.isFolded, true)
     }
   })
 
@@ -203,9 +213,16 @@ describe('mlx-tts/layers Isolated Vocoder & Recurrent Layers (WeightNorm, AdaIN,
 
       using adainFp16 = new AdaIN1d(8, 4, { eps: 1e-4, affine: true, layout: 'NCL', dtype: 'float16' })
       using xFp16 = tidy(() => xNcl.astype('float16'))
-      using sFp16 = tidy(() => style2d.astype('float16'))
-      using yFp16 = adainFp16(xFp16, sFp16)
+      // Pass float32 style2d into float16 & quantized AdaIN1d without promoting activations to float32
+      using yFp16 = adainFp16(xFp16, style2d)
       assert.equal(yFp16.dtype, 'float16')
+
+      using adainQ4 = new AdaIN1d(32, 4, { dtype: 'bfloat16' })
+      quantize(adainQ4, { groupSize: 32, bits: 4 })
+      using xBf16 = tidy(() => xNlc.astype('bfloat16'))
+      using s32 = randomNormal([2, 32])
+      using yQ4 = adainQ4(xBf16, s32)
+      assert.equal(yQ4.dtype, 'bfloat16')
     }
 
     // 2. AdaLayerNorm

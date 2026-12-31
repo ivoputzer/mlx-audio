@@ -4,14 +4,16 @@ import type { TranscriptionResult } from './format.js'
 export interface CliIo {
   stdout?: (chunk: string) => void
   stderr?: (chunk: string) => void
+  stdin?: AsyncIterable<Uint8Array | string> | null
   writeFile?: (filePath: string, content: string) => Promise<void>
 }
 
 export interface RunCliConfig {
   binName?: string
+  version?: string
   defaultModel?: string
   transcribeImpl?: (
-    audioOrPath: string,
+    audioOrPath: string | Uint8Array,
     options?: TranscribeOptions
   ) => Promise<TranscriptionResult | string>
 }

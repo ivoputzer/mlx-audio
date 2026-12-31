@@ -36,6 +36,8 @@ export interface SynthesizeOptions {
   spawnImpl?: (...args: unknown[]) => ChildProcess
   revision?: string
   cacheDir?: string | null
+  voiceDir?: string | null
+  voicePath?: string | null
   dtype?: FloatingDTypeName
 }
 

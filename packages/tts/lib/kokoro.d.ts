@@ -174,6 +174,8 @@ export interface LoadVoiceOptions {
   styleDim?: number
   revision?: string
   cacheDir?: string | null
+  voiceDir?: string | null
+  voicePath?: string | null
 }
 
 export type VoiceInput = string | Float32Array | MLXArray | Record<string, number>
@@ -194,6 +196,8 @@ export interface KokoroModelOptions {
   dtype?: FloatingDTypeName
   tokenizer?: KokoroTokenizer | null
   modelDir?: string | null
+  voiceDir?: string | null
+  voicePath?: string | null
 }
 
 export interface KokoroForwardOptions {
@@ -203,6 +207,8 @@ export interface KokoroForwardOptions {
 
 export interface SynthesizePhonemesOptions extends KokoroForwardOptions {
   voice?: VoiceInput
+  voiceDir?: string | null
+  voicePath?: string | null
 }
 
 export declare class KokoroModel extends Module<(inputIds: MLXArray, refStyle: MLXArray, options?: KokoroForwardOptions) => MLXArray> {
@@ -216,7 +222,7 @@ export declare class KokoroModel extends Module<(inputIds: MLXArray, refStyle: M
   readonly sampleRate: number
   readonly dtype: FloatingDTypeName
   constructor (rawConfig?: Record<string, unknown>, options?: KokoroModelOptions)
-  getVoice (voice?: VoiceInput): Promise<MLXArray>
+  getVoice (voice?: VoiceInput, options?: { voiceDir?: string | null; voicePath?: string | null }): Promise<MLXArray>
   selectStyleVector (voicePackTensor: MLXArray, phonemeCount: number): MLXArray
   forwardFromIds (tokenIds: readonly number[] | Int32Array, refStyle: MLXArray, options?: KokoroForwardOptions): MLXArray
   forward (inputIds: MLXArray, refStyle: MLXArray, options?: KokoroForwardOptions): MLXArray
@@ -228,6 +234,8 @@ export declare class KokoroModel extends Module<(inputIds: MLXArray, refStyle: M
 export interface LoadKokoroOptions {
   revision?: string
   cacheDir?: string | null
+  voiceDir?: string | null
+  voicePath?: string | null
   dtype?: FloatingDTypeName
   strict?: boolean
   quantization?: QuantizationConfigInput | null

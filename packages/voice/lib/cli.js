@@ -14,13 +14,14 @@ import {
 const { version: VERSION } = createRequire(import.meta.url)('../package.json')
 const CHUNK_SAMPLES = 1600
 
-function buildHelpText (binName) {
+function buildHelpText (binName, cliVersion) {
   return `Usage: ${binName} [input-file] [options]
 
-Apple Silicon Metal full-duplex voice pipeline CLI (${binName} v${VERSION})
+Apple Silicon Metal full-duplex voice pipeline CLI (${binName} v${cliVersion})
 
 Options:
-  -i, --input <file-or-->         Input WAV/audio file or "-" for raw float32le stdin PCM
+  -i, --input <file-or-->         Input WAV/audio file or "-" for stdin stream
+  -f, --input-format <fmt>        Stdin stream format: f32le, s16le, or wav (default: f32le)
   -o, --output-dir <dir>          Save synthesized assistant turn WAV files to directory
       --stt-model <repo-or-path>  Moonshine or Whisper STT model (default: ${DEFAULT_VOICE_STT_MODEL})
       --tts-model <repo-or-path>  Kokoro TTS model (default: ${DEFAULT_KOKORO_MODEL})
@@ -42,6 +43,7 @@ function * sliceSamplesIntoChunks (samples, chunkSize) {
 
 export async function runVoiceCli (argv = process.argv.slice(2), io = {}, config = {}) {
   const binName = config.binName ?? 'mlx-voice'
+  const cliVersion = config.version ?? VERSION
   const stdout = io.stdout ?? (msg => process.stdout.write(msg))
   const stderr = io.stderr ?? (msg => process.stderr.write(msg))
   const stdin = io.stdin ?? process.stdin
@@ -59,6 +61,7 @@ export async function runVoiceCli (argv = process.argv.slice(2), io = {}, config
       strict: true,
       options: {
         input: { type: 'string', short: 'i' },
+        'input-format': { type: 'string', short: 'f' },
         'output-dir': { type: 'string', short: 'o' },
         'stt-model': { type: 'string' },
         'tts-model': { type: 'string' },
@@ -71,19 +74,19 @@ export async function runVoiceCli (argv = process.argv.slice(2), io = {}, config
       }
     })
   } catch (err) {
-    stderr(`${binName}: ${err.message}\n\n${buildHelpText(binName)}`)
+    stderr(`${binName}: ${err.message}\n\n${buildHelpText(binName, cliVersion)}`)
     return 1
   }
 
   const { values, positionals } = parsed
 
   if (values.help) {
-    stdout(buildHelpText(binName))
+    stdout(buildHelpText(binName, cliVersion))
     return 0
   }
 
   if (values.version) {
-    stdout(`${binName} v${VERSION}\n`)
+    stdout(`${binName} v${cliVersion}\n`)
     return 0
   }
 
@@ -95,6 +98,12 @@ export async function runVoiceCli (argv = process.argv.slice(2), io = {}, config
   const speed = values.speed === undefined ? 1.0 : Number(values.speed)
   if (!Number.isFinite(speed) || speed <= 0) {
     stderr(`${binName}: --speed must be a positive finite number, received "${values.speed}"\n`)
+    return 1
+  }
+
+  const inputFormat = (values['input-format'] ?? 'f32le').toLowerCase()
+  if (inputFormat !== 'f32le' && inputFormat !== 's16le' && inputFormat !== 'wav') {
+    stderr(`${binName}: unsupported --input-format "${values['input-format']}" (expected f32le, s16le, or wav)\n`)
     return 1
   }
 
@@ -112,7 +121,7 @@ export async function runVoiceCli (argv = process.argv.slice(2), io = {}, config
 
   const useStdinPipe = inputSource === '-' || (inputSource === null && stdin && stdin.isTTY === false)
   if (inputSource === null && !useStdinPipe) {
-    stderr(`${binName}: provide --input <file> or pipe 16 kHz float32le PCM on stdin\n\n${buildHelpText(binName)}`)
+    stderr(`${binName}: provide --input <file> or pipe 16 kHz float32le PCM on stdin\n\n${buildHelpText(binName, cliVersion)}`)
     return 1
   }
 
@@ -165,7 +174,7 @@ export async function runVoiceCli (argv = process.argv.slice(2), io = {}, config
 
       const summary = await runStreamFn(chunkIterable, {
         session,
-        inputFormat: 'f32le'
+        inputFormat: useStdinPipe ? inputFormat : 'f32le'
       })
       await Promise.all(pendingWrites)
 

@@ -497,6 +497,29 @@ describe('mlx-stt Moonshine Variable-Length RoPE STT & Unified Auto-Dispatch', (
         }
       }
 
+      // Verify FP16 bias-free checkpoint synthesizes float16 zero biases (matching sibling & fallback float dtype)
+      using fp16Emb = tidy(() => embW.astype('float16'))
+      const sanitizedFp16Bias = sanitizeMoonshineWeights({
+        'model.decoder.embed_tokens.weight': fp16Emb
+      }, targetTied)
+      try {
+        assert.equal(sanitizedFp16Bias['decoder.layers.0.mlp.down_proj.bias'].dtype, 'float16')
+      } finally {
+        for (const t of Object.values(sanitizedFp16Bias)) {
+          if (t !== fp16Emb && t.available) t.dispose()
+        }
+      }
+
+      // Empty weight map falls back to model parameter dtype cleanly
+      const sanitizedEmptyBias = sanitizeMoonshineWeights({}, targetTied)
+      try {
+        assert.equal(sanitizedEmptyBias['decoder.layers.0.mlp.down_proj.bias'].dtype, 'float32')
+      } finally {
+        for (const t of Object.values(sanitizedEmptyBias)) {
+          if (t.available) t.dispose()
+        }
+      }
+
       assert.throws(() => sanitizeMoonshineWeights(null), MLXError)
       assert.throws(() => sanitizeMoonshineWeights({ 'encoder.__proto__.weight': embW }), MLXError)
       assert.throws(() => sanitizeMoonshineWeights({ 'encoder..weight': embW }), MLXError)

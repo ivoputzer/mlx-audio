@@ -269,15 +269,25 @@ describe('mlx-tts TtsPipeline, synthesizeStream, WAV/afplay Integration & Full C
     assert.equal(cliPlayCount, 1)
     assert.equal(cap2.getOut(), '')
 
-    // CLI 3: stdin AsyncIterable (string & Buffer chunks) + --no-play + --phonemes
+    // CLI 3: stdin AsyncIterable with multi-byte UTF-8 split mid-codepoint + "-" positional + custom config.version
+    const splitIpaBytes = Buffer.from('həlˈoʊ', 'utf8')
+    const idxStress = splitIpaBytes.indexOf(0xcb) // 2-byte UTF-8 'ˈ' = 0xCB 0x88 split across chunks!
     async function * streamChunks () {
-      yield 'həl'
-      yield Buffer.from('ˈoʊ', 'utf8')
+      yield splitIpaBytes.subarray(0, idxStress + 1)
+      yield splitIpaBytes.subarray(idxStress + 1)
+      yield ' '
     }
     const cap3 = createCaptureIo({ stdin: streamChunks() })
-    const code3 = await runTtsCli(['--phonemes', '--no-play'], cap3.io, { modelInstance: model })
+    const code3 = await runTtsCli(['--phonemes', '--no-play', '-'], cap3.io, {
+      modelInstance: model,
+      version: '0.3.9'
+    })
     assert.equal(code3, 0)
     assert.ok(cap3.getOut().includes('Synthesized'))
+
+    const capVer = createCaptureIo()
+    assert.equal(await runTtsCli(['-V'], capVer.io, { binName: 'mlx-kokoro', version: '0.3.9' }), 0)
+    assert.equal(capVer.getOut(), 'mlx-kokoro v0.3.9\n')
 
     // CLI 4: non-TTY process.stdin fallback & TTY missing-input error & invalid --speed
     const origIsTty = process.stdin.isTTY

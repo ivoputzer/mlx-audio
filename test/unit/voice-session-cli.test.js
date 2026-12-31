@@ -620,6 +620,76 @@ describe('mlx-voice Full-Duplex VoiceSession, Streaming Sentence TTS, Barge-In &
       await assert.rejects(() => runDuplexStream([], null), MLXError)
       await assert.rejects(() => runDuplexStream([], { inputFormat: 'mulaw' }), MLXError)
       await assert.rejects(() => runDuplexStream(['bad-chunk']), MLXError)
+      await assert.rejects(() => runDuplexStream(['bad-wav-chunk'], { inputFormat: 'wav' }), MLXError)
+
+      // Streaming RIFF/WAVE inputFormat: 'wav' (split header, JUNK chunk, 16-bit PCM mono, 24kHz stereo float32 resampled, Float32Array passthrough & malformed WAV guards)
+      const wav16Mono = encodeWav(fullWave, { sampleRate: 16000, channels: 1, bitDepth: 16 })
+      // Insert an odd-sized 5-byte JUNK chunk + 1 pad byte between fmt (bytes 0..35) and data (bytes 36..)
+      const junkChunk = new Uint8Array(8 + 6)
+      junkChunk.set([0x4a, 0x55, 0x4e, 0x4b, 5, 0, 0, 0, 1, 2, 3, 4, 5, 0])
+      const wavWithJunk = new Uint8Array(wav16Mono.length + junkChunk.length)
+      wavWithJunk.set(wav16Mono.subarray(0, 36), 0)
+      wavWithJunk.set(junkChunk, 36)
+      wavWithJunk.set(wav16Mono.subarray(36), 36 + junkChunk.length)
+
+      // Stream in tiny chunks splitting RIFF header (<12 bytes), JUNK chunk, data header, and odd 1-byte PCM tail
+      const wavPieces = [
+        wavWithJunk.subarray(0, 6),
+        wavWithJunk.subarray(6, 42),
+        wavWithJunk.subarray(42, 61),
+        wavWithJunk.subarray(61),
+        new Float32Array(0)
+      ]
+      const wavSummary = await runDuplexStream(wavPieces, {
+        inputFormat: 'wav',
+        stt: () => 'streamed wav junk',
+        tts: async function * (t) {
+          yield { text: t, audio: new Float32Array(80), sampleRate: 24000 }
+        }
+      })
+      assert.equal(wavSummary.transcripts[0].text, 'streamed wav junk')
+
+      // Stereo 24 kHz 32-bit IEEE float WAV resampled on the fly to 16 kHz mono + trailing post-data bytes ignored
+      const burst24 = makeSpeechBurst(0.26, 24000)
+      const sil24 = new Float32Array(6000)
+      const stereo24 = new Float32Array((burst24.length + sil24.length) * 2)
+      for (let i = 0; i < burst24.length; i++) {
+        stereo24[i * 2] = burst24[i]
+        stereo24[i * 2 + 1] = burst24[i]
+      }
+      const wav24StereoF32 = encodeWav(stereo24, { sampleRate: 24000, channels: 2, bitDepth: 32 })
+      const wav24WithFooter = new Uint8Array(wav24StereoF32.length + 8)
+      wav24WithFooter.set(wav24StereoF32, 0)
+      const wav24Res = await runDuplexStream([wav24WithFooter.subarray(0, 44), wav24WithFooter.subarray(44, 45), wav24WithFooter.subarray(45)], {
+        inputFormat: 'wav',
+        stt: () => 'resampled stereo float wav',
+        tts: async function * (t) {
+          yield { text: t, audio: new Float32Array(80), sampleRate: 24000 }
+        }
+      })
+      assert.equal(wav24Res.transcripts[0].text, 'resampled stereo float wav')
+
+      // Malformed WAV stream errors: bad magic, data before fmt, invalid fmt size/bitDepth, truncated header at EOF
+      await assert.rejects(
+        () => runDuplexStream([new Uint8Array(16)], { inputFormat: 'wav' }),
+        MLXError
+      )
+      const dataBeforeFmt = new Uint8Array(20)
+      dataBeforeFmt.set([0x52, 0x49, 0x46, 0x46, 12, 0, 0, 0, 0x57, 0x41, 0x56, 0x45, 0x64, 0x61, 0x74, 0x61, 0, 0, 0, 0])
+      await assert.rejects(() => runDuplexStream([dataBeforeFmt], { inputFormat: 'wav' }), MLXError)
+
+      const shortFmt = new Uint8Array(28)
+      shortFmt.set([0x52, 0x49, 0x46, 0x46, 20, 0, 0, 0, 0x57, 0x41, 0x56, 0x45, 0x66, 0x6d, 0x74, 0x20, 8, 0, 0, 0])
+      await assert.rejects(() => runDuplexStream([shortFmt], { inputFormat: 'wav' }), MLXError)
+
+      const badBitDepthWav = new Uint8Array(wav16Mono.slice(0, 44))
+      badBitDepthWav[34] = 8
+      await assert.rejects(() => runDuplexStream([badBitDepthWav], { inputFormat: 'wav' }), MLXError)
+
+      await assert.rejects(
+        () => runDuplexStream([wav16Mono.subarray(0, 20)], { inputFormat: 'wav' }),
+        err => err instanceof MLXError && err.message.includes('truncated WAV')
+      )
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
@@ -633,13 +703,14 @@ describe('mlx-voice Full-Duplex VoiceSession, Streaming Sentence TTS, Barge-In &
       assert.ok(helpCap.getOut().includes('Usage: mlx-voice'))
 
       const verCap = createCaptureIo()
-      assert.equal(await runVoiceCli(['--version'], verCap.io), 0)
-      assert.equal(verCap.getOut(), `mlx-voice v${EXPECTED_VOICE_VERSION}\n`)
+      assert.equal(await runVoiceCli(['--version'], verCap.io, { version: '0.3.9' }), 0)
+      assert.equal(verCap.getOut(), 'mlx-voice v0.3.9\n')
 
       // CLI argument validation errors
       assert.equal(await runVoiceCli(['--bad-flag'], createCaptureIo().io), 1)
       assert.equal(await runVoiceCli(['a.wav', 'b.wav'], createCaptureIo().io), 1)
       assert.equal(await runVoiceCli(['a.wav', '--speed', '0'], createCaptureIo().io), 1)
+      assert.equal(await runVoiceCli(['a.wav', '--input-format', 'ogg'], createCaptureIo().io), 1)
       assert.equal(await runVoiceCli(['--input', ''], createCaptureIo().io), 1)
       assert.equal(await runVoiceCli(['a.wav', '--output-dir', 'bad\0dir'], createCaptureIo().io), 1)
       assert.equal(await runVoiceCli([], createCaptureIo({ isTTY: true }).io), 1)
@@ -698,6 +769,23 @@ describe('mlx-voice Full-Duplex VoiceSession, Streaming Sentence TTS, Barge-In &
       )
       assert.equal(pipeCode, 0)
       assert.ok(pipeCap.getOut().includes('[barge-in #1] (speech_onset)'))
+
+      // 2b. Stdin WAV pipe via `-i - --input-format wav`
+      const wavPipeBytes = encodeWav(fullWave, { sampleRate: 16000 })
+      const wavStdin = {
+        isTTY: true,
+        async * [Symbol.asyncIterator] () {
+          yield wavPipeBytes
+        }
+      }
+      const wavPipeCap = createCaptureIo(wavStdin)
+      const wavPipeCode = await runVoiceCli(
+        ['-i', '-', '-f', 'wav', '--no-play'],
+        wavPipeCap.io,
+        { sessionOptions: mockSessionOpts }
+      )
+      assert.equal(wavPipeCode, 0)
+      assert.ok(wavPipeCap.getOut().includes('[user #1] hello cli duplex'))
 
       // 3. Error reporting (MLXError with [code] and generic Error) + default process.stdout/stderr
       const errCap1 = createCaptureIo()

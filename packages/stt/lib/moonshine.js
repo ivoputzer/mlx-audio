@@ -15,7 +15,8 @@ import {
   slice,
   squeeze,
   tidy,
-  transpose
+  transpose,
+  zeros
 } from 'mlx-core'
 import { fastScaledDotProductAttention, gelu, silu, tanh } from 'mlx-core/fast'
 import { loadAudio, rmsDb } from 'mlx-audio'
@@ -45,6 +46,7 @@ const METASPACE = '\u2581'
 const BYTE_TOKEN_RE = /^<0x([0-9A-Fa-f]{2})>$/
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const VALID_ACTS = new Set(['gelu', 'silu', 'swiglu', 'geglu'])
+const FLOAT_DTYPES = new Set(['float16', 'bfloat16', 'float32'])
 
 function isPlainObject (value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -1144,8 +1146,8 @@ export function sanitizeMoonshineWeights (weights, model = null) {
           const endGate = tensor.ndim === 2 ? [tensor.shape[0], tensor.shape[1]] : [tensor.shape[0]]
           const startZero = tensor.ndim === 2 ? [0, 0] : [0]
           return [
-            keep(contiguous(slice(tensor, startZero, endUp))),
-            keep(contiguous(slice(tensor, startGate, endGate)))
+            contiguous(slice(tensor, startZero, endUp)),
+            contiguous(slice(tensor, startGate, endGate))
           ]
         })
         defineSafe(out, `${side}.layers.${idxStr}.mlp.up_proj.${param}`, upPart)
@@ -1175,14 +1177,29 @@ export function sanitizeMoonshineWeights (weights, model = null) {
     }
   }
 
-  // Populate zero biases when loading bias-free checkpoints into a bias-enabled model
+  // Populate zero biases matching actual checkpoint float dtype when loading bias-free checkpoints
   if (model !== null) {
     const flatModelParams = model.flattenedParameters({ trainableOnly: false })
+    const outKeys = Object.keys(out)
+    let fallbackDtype = null
+    for (let i = 0; i < outKeys.length; i++) {
+      const cand = out[outKeys[i]]
+      if (isMLXArray(cand) && FLOAT_DTYPES.has(cand.dtype)) {
+        fallbackDtype = cand.dtype
+        break
+      }
+    }
+
     const paramNames = Object.keys(flatModelParams)
     for (let i = 0; i < paramNames.length; i++) {
       const pName = paramNames[i]
       if (pName.endsWith('.bias') && !Object.hasOwn(out, pName)) {
-        defineSafe(out, pName, flatModelParams[pName].add(0))
+        const prefix = pName.slice(0, -5)
+        const sibling = out[`${prefix}.scales`] ?? out[`${prefix}.weight`]
+        const biasDtype = (isMLXArray(sibling) && FLOAT_DTYPES.has(sibling.dtype))
+          ? sibling.dtype
+          : (fallbackDtype ?? flatModelParams[pName].dtype)
+        defineSafe(out, pName, zeros(flatModelParams[pName].shape, { dtype: biasDtype }))
       }
     }
   }

@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import {
   ERR_CODES,
@@ -19,6 +20,7 @@ import {
   eye,
   greater,
   isMLXArray,
+  keep,
   matmul,
   maximum,
   mul,
@@ -155,6 +157,12 @@ function hasDangerousSegment (dotKey) {
 
 function matchDtype (tensor, targetDtype) {
   return tensor.dtype === targetDtype ? tensor : tensor.astype(targetDtype)
+}
+
+function expandHomePath (rawPath) {
+  if (rawPath === '~') return os.homedir()
+  if (rawPath.startsWith('~/')) return path.join(os.homedir(), rawPath.slice(2))
+  return rawPath
 }
 
 // ============================================================================
@@ -1043,12 +1051,13 @@ export function sanitizeKokoroWeights (weights, model = null) {
     throw new MLXError(ERR_CODES.INVALID_ARG, 'sanitizeKokoroWeights() weights must be a plain object')
   }
 
-  const targetParams = model instanceof Module
+  let targetParams = model instanceof Module
     ? model.flattenedParameters({ trainableOnly: false })
     : null
 
   const out = Object.create(null)
   const pendingLstmBiases = Object.create(null)
+  const mappedEntries = []
 
   const keys = Object.keys(weights)
   for (let i = 0; i < keys.length; i++) {
@@ -1078,7 +1087,32 @@ export function sanitizeKokoroWeights (weights, model = null) {
     if (mappedKey === null) {
       continue
     }
+    mappedEntries.push([mappedKey, tensor])
+  }
 
+  // Pre-fold any WeightNormConv* submodules whose checkpoint supplies folded `.weight` instead of `.weightV`
+  if (model instanceof Module) {
+    const mappedKeySet = new Set(mappedEntries.map(e => e[0]))
+    let foldedAny = false
+    model.applyToModules((prefix, mod) => {
+      if (
+        prefix.length > 0 &&
+        typeof mod.foldWeightNorm === 'function' &&
+        mod.isFolded === false &&
+        mappedKeySet.has(`${prefix}.weight`) &&
+        !mappedKeySet.has(`${prefix}.weightV`)
+      ) {
+        mod.foldWeightNorm()
+        foldedAny = true
+      }
+    })
+    if (foldedAny) {
+      targetParams = model.flattenedParameters({ trainableOnly: false })
+    }
+  }
+
+  for (let i = 0; i < mappedEntries.length; i++) {
+    const [mappedKey, tensor] = mappedEntries[i]
     let finalTensor = tensor
     if (isMLXArray(tensor)) {
       if (mappedKey.endsWith('.alpha') && tensor.ndim === 3 && tensor.shape[2] === 1 && tensor.shape[1] > 1) {
@@ -1161,36 +1195,44 @@ export async function loadVoice (modelDirOrSource, voiceName = DEFAULT_KOKORO_VO
     return array(modelDirOrSource, [rows, 1, fullDim], { dtype: 'float32' })
   }
 
-  assertSafeString(modelDirOrSource, 'loadVoice', 'modelDirOrSource')
-  assertSafeString(voiceName, 'loadVoice', 'voiceName')
-  if (voiceName.includes('/') || voiceName.includes('\\') || voiceName.includes('..')) {
-    throw new MLXError(ERR_CODES.INVALID_ARG, `loadVoice() voiceName "${voiceName}" must be a plain identifier`)
-  }
-
   let filePath
   let isBundledArchive = false
-  if (fs.existsSync(modelDirOrSource) && fs.statSync(modelDirOrSource).isFile()) {
-    filePath = modelDirOrSource
+  if (opts.voicePath !== undefined && opts.voicePath !== null) {
+    assertSafeString(opts.voicePath, 'loadVoice', 'voicePath')
+    filePath = path.resolve(expandHomePath(opts.voicePath))
   } else {
-    const resolvedDir = resolveModelDir(modelDirOrSource, {
-      revision: opts.revision,
-      cacheDir: opts.cacheDir
-    })
-    const perVoice = path.join(resolvedDir, 'voices', `${voiceName}.safetensors`)
-    const rootVoice = path.join(resolvedDir, `${voiceName}.safetensors`)
-    const bundledVoices = path.join(resolvedDir, 'voices.safetensors')
-    if (fs.existsSync(perVoice)) {
-      filePath = perVoice
-    } else if (fs.existsSync(rootVoice)) {
-      filePath = rootVoice
-    } else if (fs.existsSync(bundledVoices)) {
-      filePath = bundledVoices
-      isBundledArchive = true
+    assertSafeString(modelDirOrSource, 'loadVoice', 'modelDirOrSource')
+    assertSafeString(voiceName, 'loadVoice', 'voiceName')
+    if (voiceName.includes('/') || voiceName.includes('\\') || voiceName.includes('..')) {
+      throw new MLXError(ERR_CODES.INVALID_ARG, `loadVoice() voiceName "${voiceName}" must be a plain identifier`)
+    }
+
+    const expandedSource = path.resolve(expandHomePath(modelDirOrSource))
+    if (fs.existsSync(expandedSource) && fs.statSync(expandedSource).isFile()) {
+      filePath = expandedSource
     } else {
-      throw new MLXError(
-        ERR_CODES.IO,
-        `loadVoice() could not find voice "${voiceName}" in "${resolvedDir}" (checked voices/${voiceName}.safetensors and voices.safetensors)`
-      )
+      const resolvedDir = (opts.voiceDir !== undefined && opts.voiceDir !== null)
+        ? path.resolve(expandHomePath(assertSafeString(opts.voiceDir, 'loadVoice', 'voiceDir')))
+        : resolveModelDir(modelDirOrSource, {
+          revision: opts.revision,
+          cacheDir: opts.cacheDir
+        })
+      const perVoice = path.join(resolvedDir, 'voices', `${voiceName}.safetensors`)
+      const rootVoice = path.join(resolvedDir, `${voiceName}.safetensors`)
+      const bundledVoices = path.join(resolvedDir, 'voices.safetensors')
+      if (fs.existsSync(perVoice)) {
+        filePath = perVoice
+      } else if (fs.existsSync(rootVoice)) {
+        filePath = rootVoice
+      } else if (fs.existsSync(bundledVoices)) {
+        filePath = bundledVoices
+        isBundledArchive = true
+      } else {
+        throw new MLXError(
+          ERR_CODES.IO,
+          `loadVoice() could not find voice "${voiceName}" in "${resolvedDir}" (checked voices/${voiceName}.safetensors and voices.safetensors)`
+        )
+      }
     }
   }
 
@@ -1280,14 +1322,27 @@ export class KokoroModel extends Module {
     )
     this.decoder = new KokoroDecoder(cfg, dtype)
 
+    const voiceDir = opts.voiceDir === undefined || opts.voiceDir === null
+      ? null
+      : assertSafeString(opts.voiceDir, 'KokoroModel', 'voiceDir')
+    const voicePath = opts.voicePath === undefined || opts.voicePath === null
+      ? null
+      : assertSafeString(opts.voicePath, 'KokoroModel', 'voicePath')
+
     Object.defineProperties(this, {
       config: { value: cfg, enumerable: false },
       sampleRate: { value: cfg.sample_rate, enumerable: false },
-      dtype: { value: dtype, enumerable: false },
       _tokenizer: { value: opts.tokenizer ?? null, writable: true, enumerable: false },
       _modelDir: { value: opts.modelDir ?? null, writable: true, enumerable: false },
-      _voiceCache: { value: new Map(), enumerable: false }
+      _voiceDir: { value: voiceDir, writable: true, enumerable: false },
+      _voicePath: { value: voicePath, writable: true, enumerable: false },
+      _voiceCache: { value: new Map(), enumerable: false },
+      _voiceInflight: { value: new Map(), enumerable: false }
     })
+  }
+
+  get dtype () {
+    return this.bert_encoder.scales ? this.bert_encoder.scales.dtype : this.bert_encoder.weight.dtype
   }
 
   get tokenizer () {
@@ -1301,9 +1356,53 @@ export class KokoroModel extends Module {
     this._tokenizer = tok
   }
 
-  async getVoice (voice = DEFAULT_KOKORO_VOICE) {
+  async #getCachedNamedVoice (voice, options = {}) {
+    assertSafeString(voice, 'KokoroModel.getVoice', 'voice')
+    const effectiveVoicePath = options.voicePath ?? this._voicePath
+    const effectiveVoiceDir = options.voiceDir ?? this._voiceDir
+    const baseSource = effectiveVoiceDir ?? this._modelDir
+
+    if (baseSource === null && effectiveVoicePath === null) {
+      throw new MLXError(
+        ERR_CODES.IO,
+        `KokoroModel.getVoice("${voice}") requires a modelDir, voiceDir, voicePath, or an explicit Float32Array/MLXArray voice vector`
+      )
+    }
+
+    const cacheKey = `${baseSource ?? ''}::${effectiveVoicePath ?? ''}::${voice}`
+    const existing = this._voiceCache.get(cacheKey)
+    if (existing !== undefined && existing.available) {
+      return existing
+    }
+
+    const inflight = this._voiceInflight.get(cacheKey)
+    if (inflight !== undefined) {
+      return inflight
+    }
+
+    const pending = (async () => {
+      const loaded = await loadVoice(baseSource ?? effectiveVoicePath, voice, {
+        styleDim: this.config.style_dim,
+        voiceDir: effectiveVoiceDir,
+        voicePath: effectiveVoicePath
+      })
+      keep(loaded)
+      this._voiceCache.set(cacheKey, loaded)
+      return loaded
+    })()
+
+    this._voiceInflight.set(cacheKey, pending)
+    try {
+      return await pending
+    } finally {
+      this._voiceInflight.delete(cacheKey)
+    }
+  }
+
+  async #resolveVoiceForSynthesis (voice, options = {}) {
     if (isMLXArray(voice) || voice instanceof Float32Array) {
-      return loadVoice(voice, DEFAULT_KOKORO_VOICE, { styleDim: this.config.style_dim })
+      const tensor = await loadVoice(voice, DEFAULT_KOKORO_VOICE, { styleDim: this.config.style_dim })
+      return { tensor, transient: true }
     }
     if (isPlainObject(voice)) {
       const names = Object.keys(voice)
@@ -1313,24 +1412,22 @@ export class KokoroModel extends Module {
         if (DANGEROUS_KEYS.has(k)) {
           throw new MLXError(ERR_CODES.INVALID_ARG, `KokoroModel.getVoice() unsafe blend key "${k}"`)
         }
-        defineSafe(loadedMap, k, await this.getVoice(k))
+        defineSafe(loadedMap, k, await this.#getCachedNamedVoice(k, options))
       }
-      return blendVoices(voice, loadedMap, { styleDim: this.config.style_dim })
+      const tensor = blendVoices(voice, loadedMap, { styleDim: this.config.style_dim })
+      return { tensor, transient: true }
     }
+    const cached = await this.#getCachedNamedVoice(voice, options)
+    return { tensor: cached, transient: false }
+  }
 
-    assertSafeString(voice, 'KokoroModel.getVoice', 'voice')
-    if (this._voiceCache.has(voice)) {
-      return this._voiceCache.get(voice)
+  async getVoice (voice = DEFAULT_KOKORO_VOICE, options = {}) {
+    const opts = ensurePlainOptions(options, 'KokoroModel.getVoice')
+    const { tensor, transient } = await this.#resolveVoiceForSynthesis(voice, opts)
+    if (transient) {
+      return tensor
     }
-    if (this._modelDir === null) {
-      throw new MLXError(
-        ERR_CODES.IO,
-        `KokoroModel.getVoice("${voice}") requires a modelDir or an explicit Float32Array/MLXArray voice vector`
-      )
-    }
-    const loaded = await loadVoice(this._modelDir, voice, { styleDim: this.config.style_dim })
-    this._voiceCache.set(voice, loaded)
-    return loaded
+    return tidy(() => contiguous(tensor.add(0)))
   }
 
   selectStyleVector (voicePackTensor, phonemeCount) {
@@ -1424,19 +1521,17 @@ export class KokoroModel extends Module {
     }
 
     const phonemeCount = tokenIds.length - 2
-    const isTransientVoice = isMLXArray(voiceInput) || voiceInput instanceof Float32Array || isPlainObject(voiceInput)
-    const voicePack = await this.getVoice(voiceInput)
+    const { tensor: voicePack, transient: isTransientVoice } = await this.#resolveVoiceForSynthesis(voiceInput, {
+      voiceDir: opts.voiceDir,
+      voicePath: opts.voicePath
+    })
 
     try {
-      const pcm = tidy(() => {
+      using pcm = tidy(() => {
         const refStyle = this.selectStyleVector(voicePack, phonemeCount)
         return this.forwardFromIds(tokenIds, refStyle, { speed, seed })
       })
-      try {
-        return pcm.toFloat32Array()
-      } finally {
-        pcm.dispose()
-      }
+      return pcm.toFloat32Array()
     } finally {
       if (isTransientVoice) {
         voicePack.dispose()
@@ -1499,7 +1594,9 @@ export async function loadKokoro (modelPathOrId = DEFAULT_KOKORO_MODEL, options 
 
   const model = new KokoroModel(rawConfig, {
     dtype: opts.dtype ?? 'float32',
-    modelDir
+    modelDir,
+    voiceDir: opts.voiceDir,
+    voicePath: opts.voicePath
   })
 
   try {

@@ -9,10 +9,11 @@ import { transcribe } from './transcribe.js'
 const { version: VERSION } = createRequire(import.meta.url)('../package.json')
 const DEFAULT_MODEL = 'mlx-community/whisper-large-v3-turbo'
 
-function buildHelpText (binName, defaultModel) {
-  return `Usage: ${binName} <audio-file> [options]
+function buildHelpText (binName, defaultModel, cliVersion) {
+  return `Usage: ${binName} <audio-file-or--> [options]
+       cat clip.wav | ${binName} [options]
 
-Apple Silicon Metal speech-to-text CLI (${binName} v${VERSION})
+Apple Silicon Metal speech-to-text CLI (${binName} v${cliVersion})
 
 Options:
   -m, --model <repo-or-path>  STT model ID or local path (default: ${defaultModel})
@@ -28,8 +29,28 @@ Options:
 `
 }
 
+async function readStdinBytes (stdinSource) {
+  const chunks = []
+  let total = 0
+  for await (const chunk of stdinSource) {
+    const u8 = typeof chunk === 'string'
+      ? Buffer.from(chunk, 'utf8')
+      : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+    chunks.push(u8)
+    total += u8.byteLength
+  }
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (let i = 0; i < chunks.length; i++) {
+    merged.set(chunks[i], offset)
+    offset += chunks[i].byteLength
+  }
+  return merged
+}
+
 export async function runCli (argv = process.argv.slice(2), io = {}, config = {}) {
   const binName = config.binName ?? 'mlx-stt'
+  const cliVersion = config.version ?? VERSION
   const defaultModel = config.defaultModel ?? DEFAULT_MODEL
   const transcribeFn = config.transcribeImpl ?? transcribe
   const stdout = io.stdout ?? (msg => process.stdout.write(msg))
@@ -57,29 +78,43 @@ export async function runCli (argv = process.argv.slice(2), io = {}, config = {}
       }
     })
   } catch (err) {
-    stderr(`${binName}: ${err.message}\n\n${buildHelpText(binName, defaultModel)}`)
+    stderr(`${binName}: ${err.message}\n\n${buildHelpText(binName, defaultModel, cliVersion)}`)
     return 1
   }
 
   const { values, positionals } = parsed
 
   if (values.help) {
-    stdout(buildHelpText(binName, defaultModel))
+    stdout(buildHelpText(binName, defaultModel, cliVersion))
     return 0
   }
 
   if (values.version) {
-    stdout(`${binName} v${VERSION}\n`)
+    stdout(`${binName} v${cliVersion}\n`)
     return 0
   }
 
-  if (positionals.length !== 1) {
-    stderr(`${binName}: expected exactly 1 <audio-file> argument, received ${positionals.length}\n\n${buildHelpText(binName, defaultModel)}`)
+  if (positionals.length > 1) {
+    stderr(`${binName}: expected at most 1 <audio-file> argument, received ${positionals.length}\n\n${buildHelpText(binName, defaultModel, cliVersion)}`)
     return 1
   }
 
-  const inputPath = positionals[0]
-  if (inputPath.length === 0 || inputPath.includes('\0')) {
+  const stdinSource = io.stdin !== undefined
+    ? io.stdin
+    : (process.stdin.isTTY ? null : process.stdin)
+  const rawInputArg = positionals[0] ?? null
+  const useStdin = rawInputArg === '-' || (rawInputArg === null && stdinSource !== null)
+
+  if (!useStdin && rawInputArg === null) {
+    stderr(`${binName}: expected exactly 1 <audio-file> argument or piped stdin\n\n${buildHelpText(binName, defaultModel, cliVersion)}`)
+    return 1
+  }
+  if (useStdin && stdinSource === null) {
+    stderr(`${binName}: "-" requires piped audio on stdin\n`)
+    return 1
+  }
+
+  if (!useStdin && (rawInputArg.length === 0 || rawInputArg.includes('\0'))) {
     stderr(`${binName}: invalid audio file path\n`)
     return 1
   }
@@ -97,7 +132,8 @@ export async function runCli (argv = process.argv.slice(2), io = {}, config = {}
   }
 
   try {
-    const res = await transcribeFn(inputPath, {
+    const audioInput = useStdin ? await readStdinBytes(stdinSource) : rawInputArg
+    const res = await transcribeFn(audioInput, {
       model: values.model ?? defaultModel,
       language: values.language ?? null,
       task: values.task ?? 'transcribe',
