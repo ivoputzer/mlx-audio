@@ -18,7 +18,7 @@ import {
   transpose
 } from 'mlx-core'
 import { fastScaledDotProductAttention, gelu, silu, tanh } from 'mlx-core/fast'
-import { loadAudio } from 'mlx-audio'
+import { loadAudio, rmsDb } from 'mlx-audio'
 import { chunkAudioForStt } from 'mlx-vad'
 import {
   Conv1d,
@@ -225,7 +225,7 @@ export function normalizeMoonshineConfig (rawConfig = {}) {
   const mlpBias = rawConfig.mlp_bias === undefined ? true : Boolean(rawConfig.mlp_bias)
   const convBias = rawConfig.conv_bias === undefined ? true : Boolean(rawConfig.conv_bias)
   const tieWordEmbeddings = rawConfig.tie_word_embeddings === undefined ? true : Boolean(rawConfig.tie_word_embeddings)
-  const ropeTraditional = Boolean(rawConfig.rope_traditional ?? false)
+  const ropeTraditional = rawConfig.rope_traditional === undefined ? true : Boolean(rawConfig.rope_traditional)
 
   const maxPositionEmbeddings = assertPositiveInt(
     rawConfig.max_position_embeddings ?? 512,
@@ -718,7 +718,7 @@ export class MoonshineAttention extends Module {
     if (useRope) {
       const rotaryDim = options.rotaryDim ?? headDim
       this.rope = new RoPE(rotaryDim, {
-        traditional: Boolean(options.ropeTraditional ?? false),
+        traditional: Boolean(options.ropeTraditional ?? true),
         base: options.ropeTheta ?? 10000.0
       })
     }
@@ -1428,11 +1428,21 @@ export async function transcribeMoonshine (audioOrPath, options = {}) {
         maxChunkSec,
         minChunkSec: Math.min(1.0, maxChunkSec * 0.5)
       })
-      windows = chunks.map(c => ({
-        samples: c.samples,
-        startSec: c.startSec,
-        durationSec: c.durationSec
-      }))
+      if (chunks.length > 0) {
+        windows = chunks.map(c => ({
+          samples: c.samples,
+          startSec: c.startSec,
+          durationSec: c.durationSec
+        }))
+      } else if (audio.samples.length <= windowMaxSamples && rmsDb(audio.samples) > -55) {
+        windows = [{
+          samples: audio.samples,
+          startSec: 0,
+          durationSec: audio.samples.length / MOONSHINE_SAMPLE_RATE
+        }]
+      } else {
+        windows = []
+      }
     } else {
       windows = []
       for (let offset = 0; offset < audio.samples.length; offset += windowMaxSamples) {

@@ -180,6 +180,7 @@ export declare class Whisper extends Module<(mel: MLXArray, tokens: MLXArray) =>
   encoder: AudioEncoder
   decoder: TextDecoder
   readonly config: WhisperConfig
+  readonly alignmentHeads: ReadonlyArray<readonly [number, number]> | null
   tokenizer: WhisperTokenizer
   readonly isMultilingual: boolean
   constructor (config: WhisperConfigInput, options?: WhisperInitOptions)

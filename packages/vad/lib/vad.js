@@ -80,7 +80,7 @@ function parseVadOptions (options, fnName) {
     )
   }
 
-  const energyThresholdDb = opts.energyThresholdDb === undefined ? -42 : opts.energyThresholdDb
+  const energyThresholdDb = opts.energyThresholdDb === undefined ? -45 : opts.energyThresholdDb
   if (typeof energyThresholdDb !== 'number' || !Number.isFinite(energyThresholdDb)) {
     throw new MLXError(
       ERR_CODES.INVALID_ARG,
@@ -154,7 +154,7 @@ function assertSamples (samples, fnName) {
 function computeFrameFeaturesGpu (framedBuffer, numFrames, frameSamples, sampleRate) {
   const nFreqs = Math.floor(frameSamples / 2) + 1
   const binLow = Math.max(1, Math.floor((100 * frameSamples) / sampleRate))
-  const maxSpeechHz = Math.min(4000, sampleRate * 0.5)
+  const maxSpeechHz = Math.min(4500, sampleRate * 0.5)
   const binHigh = Math.min(
     nFreqs,
     Math.max(binLow + 1, Math.ceil((maxSpeechHz * frameSamples) / sampleRate) + 1)

@@ -19,6 +19,7 @@ import {
 import { saveSafetensors } from 'mlx-core/io'
 import { randomNormal, randomSeed } from 'mlx-core/random'
 import { QuantizedEmbedding, QuantizedLinear, quantize, saveWeights } from 'mlx-nn'
+import { resolveModelDir } from 'mlx-nn/io'
 import {
   AudioEncoder,
   MultiHeadCrossAttention,
@@ -30,7 +31,8 @@ import {
   loadWhisper,
   normalizeWhisperConfig,
   sanitizeWhisperWeights,
-  sinusoids
+  sinusoids,
+  transcribe
 } from 'mlx-stt'
 import * as whisperSubpath from 'mlx-stt/whisper'
 
@@ -267,6 +269,7 @@ describe('mlx-stt Whisper mlx-nn architecture, cross-attention cache & weight lo
       using loadedQuant = await loadWhisper(dirQuant, { revision: 'main', cacheDir: tmpDir })
       assert.ok(loadedQuant.decoder.token_embedding instanceof QuantizedEmbedding)
       assert.ok(loadedQuant.encoder.blocks[0].mlp1 instanceof QuantizedLinear)
+      assert.deepEqual(loadedQuant.alignmentHeads, [[0, 1]])
 
       using testMel = randomNormal([1, 16, 32])
       using testToks = array([[1, 2, 3]], { dtype: 'int32' })
@@ -343,7 +346,10 @@ describe('mlx-stt Whisper mlx-nn architecture, cross-attention cache & weight lo
         await saveSafetensors(path.join(dirHf, 'model.safetensors'), hfTensors)
 
         using ptConv = randomNormal([32, 16, 3])
+        using rawAlign = array([[0, 1], [99, 0]], { dtype: 'int32' })
+        using badAlign = array([[99, 0]], { dtype: 'int32' })
         const fallbackSanitized = sanitizeWhisperWeights({
+          alignment_heads: rawAlign,
           'proj_out.weight': mlxFlat['decoder.token_embedding.weight'],
           'encoder._positional_embedding': mlxFlat['encoder.positional_embedding'],
           'encoder.embed_positions.weights': mlxFlat['encoder.positional_embedding'],
@@ -352,6 +358,27 @@ describe('mlx-stt Whisper mlx-nn architecture, cross-attention cache & weight lo
         assert.ok(Object.hasOwn(fallbackSanitized, 'decoder.token_embedding.weight'))
         assert.deepEqual(fallbackSanitized['encoder.conv1.weight'].shape, [32, 3, 16])
         fallbackSanitized['encoder.conv1.weight'].dispose()
+
+        // Verify FP16 conv1.weight auto-casts synthesized encoder.positional_embedding & alignment_heads extraction
+        using fp16Probe = new Whisper(MINI_CFG)
+        using fp16Conv = tidy(() => mlxFlat['encoder.conv1.weight'].astype('float16'))
+        const fp16Sanitized = sanitizeWhisperWeights({
+          alignment_heads: rawAlign,
+          'encoder.conv1.weight': fp16Conv
+        }, fp16Probe)
+        assert.deepEqual(fp16Probe.alignmentHeads, [[0, 1]])
+        assert.equal(fp16Sanitized['encoder.positional_embedding'].dtype, 'float16')
+        fp16Sanitized['encoder.positional_embedding'].dispose()
+
+        using unchangedProbe = new Whisper(MINI_CFG)
+        sanitizeWhisperWeights({ alignment_heads: badAlign }, unchangedProbe)
+        assert.equal(unchangedProbe.alignmentHeads, null)
+
+        // Verify FP16 AudioEncoder accepts FP32 Mel input seamlessly
+        using fp16Enc = new AudioEncoder(16, 12, 32, 4, 1, { dtype: 'float16' })
+        using fp32Mel = randomNormal([1, 16, 16])
+        using fp16EncOut = fp16Enc(fp32Mel)
+        assert.equal(fp16EncOut.dtype, 'float16')
       } finally {
         for (const t of ownedTransposed) t.dispose()
       }
@@ -391,4 +418,39 @@ describe('mlx-stt Whisper mlx-nn architecture, cross-attention cache & weight lo
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
+
+  const HAS_CACHED_WHISPER_AND_KOKORO = (() => {
+    try {
+      resolveModelDir('mlx-community/whisper-large-v3-turbo')
+      resolveModelDir('mlx-community/Kokoro-82M-bf16')
+      return true
+    } catch {
+      return false
+    }
+  })()
+
+  it(
+    'transcribes Kokoro-synthesized speech with word timestamps using locally cached whisper-large-v3-turbo',
+    { skip: !HAS_CACHED_WHISPER_AND_KOKORO ? 'Cached whisper-large-v3-turbo / Kokoro-82M-bf16 not present' : false },
+    async () => {
+      const { synthesize } = await import('mlx-tts')
+      const { resample } = await import('mlx-audio')
+      const synth = await synthesize('Testing our Apple Silicon pipeline.', {
+        model: 'mlx-community/Kokoro-82M-bf16',
+        voice: 'af_heart',
+        play: false
+      })
+      const pcm16k = resample(synth.audio, synth.sampleRate, 16000)
+
+      using whisper = await loadWhisper('mlx-community/whisper-large-v3-turbo')
+      assert.ok(Array.isArray(whisper.alignmentHeads) && whisper.alignmentHeads.length === 6)
+      const res = await transcribe(pcm16k, {
+        modelInstance: whisper,
+        wordTimestamps: true
+      })
+      const lower = res.text.toLowerCase()
+      assert.ok(lower.includes('apple') && lower.includes('silicon') && lower.includes('pipeline'), `Unexpected Whisper transcript: "${res.text}"`)
+      assert.ok(res.segments.length >= 1 && Array.isArray(res.segments[0].words) && res.segments[0].words.length >= 4)
+    }
+  )
 })

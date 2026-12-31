@@ -283,6 +283,16 @@ describe('mlx-stt subtitle formatters, language detector, transcribe() & CLI', (
       const vadSilence = await transcribe(new Float32Array(1600), { modelInstance: model, language: 'en' })
       assert.equal(vadSilence.segments.length, 0)
 
+      // Short (< windowMaxSamples) non-silent clip (< minSpeechMs so VAD returns []) falls back to full clip window
+      const shortNonSilent = makeSpeechTone(800) // 50ms < 200ms minSpeechMs, rmsDb > -55, <= 3200 windowMaxSamples
+      const vadShortFallback = await transcribe(shortNonSilent, {
+        modelInstance: model,
+        language: 'en',
+        noSpeechThreshold: null,
+        logprobThreshold: null
+      })
+      assert.ok(vadShortFallback.segments.length >= 1)
+
       // Exercise extra vocab slots > timestampEnd (n_vocab = 1900 > timestampEnd ~ 1767) & timestamp dominance + consecutive pair
       using wideVocabModel = new Whisper({ ...TINY_CFG, n_vocab: 1900 })
       const wideTok = wideVocabModel.tokenizer

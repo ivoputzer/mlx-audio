@@ -11,7 +11,7 @@ import {
   tidy
 } from 'mlx-core'
 import { resolveModelDir } from 'mlx-nn/io'
-import { loadAudio, logMelSpectrogram, padOrTrim } from 'mlx-audio'
+import { loadAudio, logMelSpectrogram, padOrTrim, rmsDb } from 'mlx-audio'
 import { chunkAudioForStt } from 'mlx-vad'
 import { SECONDS_PER_WHISPER_FRAME, extractWhisperWordTimestamps } from './align.js'
 import { formatTranscription } from './format.js'
@@ -525,7 +525,7 @@ function decodeWindowWithFallback (model, windowSamples, tokenizer, {
     if (!wordTimestamps) return seg
     const relStart = Math.max(0, seg.start - timeOffsetSec)
     const relEnd = Math.max(relStart + SECONDS_PER_WHISPER_FRAME, seg.end - timeOffsetSec)
-    const startFrameOffset = Math.min(xa.shape[1] - 1, Math.floor(relStart / SECONDS_PER_WHISPER_FRAME))
+    const startFrameOffset = Math.min(xa.shape[1] - 1, Math.round(relStart / SECONDS_PER_WHISPER_FRAME))
     const spanFromFrame = Math.max(SECONDS_PER_WHISPER_FRAME, relEnd - startFrameOffset * SECONDS_PER_WHISPER_FRAME)
     const numFrames = Math.max(1, Math.ceil(spanFromFrame / SECONDS_PER_WHISPER_FRAME))
 
@@ -728,11 +728,21 @@ export async function transcribe (audioOrPath, options = {}) {
         maxChunkSec: windowMaxSec,
         minChunkSec: Math.min(1.0, windowMaxSec * 0.5)
       })
-      windows = chunks.map(c => ({
-        samples: c.samples,
-        startSec: c.startSec,
-        durationSec: c.durationSec
-      }))
+      if (chunks.length > 0) {
+        windows = chunks.map(c => ({
+          samples: c.samples,
+          startSec: c.startSec,
+          durationSec: c.durationSec
+        }))
+      } else if (audio.samples.length <= windowMaxSamples && rmsDb(audio.samples) > -55) {
+        windows = [{
+          samples: audio.samples,
+          startSec: 0,
+          durationSec: audio.samples.length / SAMPLE_RATE
+        }]
+      } else {
+        windows = []
+      }
     } else {
       windows = []
       for (let offset = 0; offset < audio.samples.length; offset += windowMaxSamples) {

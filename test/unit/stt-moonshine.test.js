@@ -19,8 +19,8 @@ import {
 } from 'mlx-core'
 import { randomNormal, randomSeed } from 'mlx-core/random'
 import { QuantizedEmbedding, QuantizedLinear, quantize } from 'mlx-nn'
-import { saveWeights } from 'mlx-nn/io'
-import { encodeWav } from 'mlx-audio'
+import { resolveModelDir, saveWeights } from 'mlx-nn/io'
+import { encodeWav, resample } from 'mlx-audio'
 import * as sttRoot from 'mlx-stt'
 import * as moonshineFacade from 'mlx-moonshine'
 import {
@@ -92,6 +92,7 @@ describe('mlx-stt Moonshine Variable-Length RoPE STT & Unified Auto-Dispatch', (
     assert.equal(def.encoder_gated_mlp, false)
     assert.equal(def.decoder_gated_mlp, true)
     assert.equal(def.norm_type, 'layernorm')
+    assert.equal(def.rope_traditional, true)
     assert.equal(def.tie_word_embeddings, true)
     assert.equal(def.quantization, null)
 
@@ -108,7 +109,7 @@ describe('mlx-stt Moonshine Variable-Length RoPE STT & Unified Auto-Dispatch', (
       num_key_value_heads: 1,
       partial_rotary_factor: 0.75,
       rope_theta: 5000,
-      rope_traditional: true,
+      rope_traditional: false,
       hidden_act: 'swiglu',
       decoder_hidden_act: 'geglu',
       encoder_gated_mlp: true,
@@ -125,6 +126,7 @@ describe('mlx-stt Moonshine Variable-Length RoPE STT & Unified Auto-Dispatch', (
       quantization_config: { bits: 4, group_size: 32 }
     })
     assert.equal(rmsCustom.norm_type, 'rmsnorm')
+    assert.equal(rmsCustom.rope_traditional, false)
     assert.equal(rmsCustom.norm_bias, true)
     assert.equal(rmsCustom.encoder_gated_mlp, true)
     assert.equal(rmsCustom.decoder_gated_mlp, false)
@@ -671,11 +673,19 @@ describe('mlx-stt Moonshine Variable-Length RoPE STT & Unified Auto-Dispatch', (
           assert.equal(eosRes.segments.length, 0)
         }
 
-        // Empty audio handling (raw object and formatted string)
+        // Empty, pure-silence, and short non-silent VAD fallback handling
         const emptyObj = await transcribeMoonshine(new Float32Array(0), { modelInstance: loadedFp32 })
         assert.deepEqual(emptyObj, { text: '', language: 'en', duration: 0, segments: [] })
         const emptyTxt = await transcribeMoonshine(new Float32Array(0), { modelInstance: loadedFp32, format: 'txt' })
         assert.equal(emptyTxt, '')
+        const silentVad = await transcribeMoonshine(new Float32Array(1600), { modelInstance: loadedFp32, vad: true })
+        assert.equal(silentVad.segments.length, 0)
+        const shortFallback = await transcribeMoonshine(makeSpeechLikeWaveform(0.06), {
+          modelInstance: loadedFp32,
+          vad: true,
+          maxTokens: 2
+        })
+        assert.ok(shortFallback.segments.length >= 1)
       }
 
       // 2. Owned-model auto-load & auto-dispose path via both transcribe() and transcribeMoonshine()
@@ -761,4 +771,47 @@ describe('mlx-stt Moonshine Variable-Length RoPE STT & Unified Auto-Dispatch', (
     assert.equal(receivedOpts.model, DEFAULT_MOONSHINE_MODEL)
     assert.equal(cliOut, 'Moonshine CLI ok\n')
   })
+
+  const CACHED_MOONSHINE_REPOS = [
+    'moonshine-ai/moonshine-tiny',
+    'moonshine-ai/moonshine-base'
+  ].filter(repo => {
+    try {
+      resolveModelDir(repo)
+      resolveModelDir('mlx-community/Kokoro-82M-bf16')
+      return true
+    } catch {
+      return false
+    }
+  })
+
+  it(
+    'transcribes Kokoro-synthesized speech across locally cached Moonshine checkpoints with 0 B leak',
+    { skip: CACHED_MOONSHINE_REPOS.length === 0 ? 'Cached Moonshine / Kokoro-82M-bf16 not present' : false },
+    async () => {
+      const { synthesize } = await import('mlx-tts')
+      const synth = await synthesize('Testing our Apple Silicon pipeline.', {
+        model: 'mlx-community/Kokoro-82M-bf16',
+        voice: 'af_heart',
+        play: false
+      })
+      const pcm16k = resample(synth.audio, synth.sampleRate, MOONSHINE_SAMPLE_RATE)
+
+      clearCache()
+      const baseMem = memorySnapshot().active
+
+      for (const repo of CACHED_MOONSHINE_REPOS) {
+        using realMoon = await loadMoonshine(repo)
+        const res = await transcribeMoonshine(pcm16k, { modelInstance: realMoon })
+        const lower = res.text.toLowerCase()
+        assert.ok(
+          lower.includes('apple') && lower.includes('silicon') && lower.includes('pipeline'),
+          `Unexpected ${repo} transcript: "${res.text}"`
+        )
+      }
+
+      clearCache()
+      assert.equal(memorySnapshot().active - baseMem, 0)
+    }
+  )
 })

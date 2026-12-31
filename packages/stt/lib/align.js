@@ -531,7 +531,11 @@ export function extractWhisperWordTimestamps (
   const medfiltWidth = options.medfiltWidth ?? 7
   const maxDurationSec = options.maxDurationSec ?? (numFrames * SECONDS_PER_WHISPER_FRAME)
 
-  const heads = resolveAlignmentHeads(model.config)
+  const heads = resolveAlignmentHeads(
+    model.alignmentHeads !== null
+      ? { ...model.config, alignment_heads: model.alignmentHeads }
+      : model.config
+  )
   const numHeads = heads.length
   const numTokens = textTokens.length
   const fullSeq = [...promptTokens, ...textTokens]

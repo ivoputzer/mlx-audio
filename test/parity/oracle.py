@@ -203,7 +203,7 @@ class RefMoonshineAttention(nn.Module):
         self.k_proj = nn.Linear(dims, dims, bias=False)
         self.v_proj = nn.Linear(dims, dims, bias=False)
         self.o_proj = nn.Linear(dims, dims, bias=False)
-        self.rope = nn.RoPE(rotary_dim, traditional=False, base=10000.0) if rotary_dim is not None else None
+        self.rope = nn.RoPE(rotary_dim, traditional=True, base=10000.0) if rotary_dim is not None else None
 
     def __call__(self, x, xa=None, mask=None, kv_cache=None):
         B, Lq, D = x.shape

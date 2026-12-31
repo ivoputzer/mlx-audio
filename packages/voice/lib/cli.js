@@ -129,6 +129,7 @@ export async function runVoiceCli (argv = process.argv.slice(2), io = {}, config
       voice: values.voice ?? DEFAULT_KOKORO_VOICE,
       speed,
       play: shouldPlay,
+      bargeInOnSpeechStart: useStdinPipe,
       onTurn,
       ...(config.sessionOptions ?? {})
     })

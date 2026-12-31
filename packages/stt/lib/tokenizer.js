@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import zlib from 'node:zlib'
 import { ERR_CODES, MLXError } from 'mlx-core'
 
 const LANGUAGE_ENTRIES = [
@@ -155,6 +156,63 @@ const UTF8_DECODER = new TextDecoder('utf-8', { fatal: false })
 // GPT-2 / Whisper pre-tokenization pattern
 const GPT2_PAT = /'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+/gu
 
+const TIKTOKEN_ASSET_URL = new URL('../assets/tiktoken.bin.br', import.meta.url)
+const TIKTOKEN_BLOCK_BYTES = 200256
+const TIKTOKEN_MERGE_COUNT = 50000
+const BUILTIN_TIKTOKEN_CACHE = Object.create(null)
+let rawTiktokenBundle = null
+
+function getBuiltinTiktokenTables (kind) {
+  const cached = BUILTIN_TIKTOKEN_CACHE[kind]
+  if (cached !== undefined) {
+    return cached
+  }
+  if (rawTiktokenBundle === null) {
+    rawTiktokenBundle = zlib.brotliDecompressSync(fs.readFileSync(TIKTOKEN_ASSET_URL))
+  }
+  const baseOffset = kind === 'gpt2' ? 0 : TIKTOKEN_BLOCK_BYTES
+  const leftLoOff = baseOffset + 256
+  const leftHiOff = leftLoOff + TIKTOKEN_MERGE_COUNT
+  const rightLoOff = leftHiOff + TIKTOKEN_MERGE_COUNT
+  const rightHiOff = rightLoOff + TIKTOKEN_MERGE_COUNT
+
+  const idToStr = new Array(kind === 'gpt2' ? 50256 : 50257)
+  const tokenToId = new Map()
+  const idToToken = new Map()
+  const bpeRanks = new Map()
+
+  for (let id = 0; id < 256; id++) {
+    const tok = BYTE_TO_CHAR[rawTiktokenBundle[baseOffset + id]]
+    idToStr[id] = tok
+    tokenToId.set(tok, id)
+    idToToken.set(id, tok)
+  }
+
+  for (let m = 0; m < TIKTOKEN_MERGE_COUNT; m++) {
+    const id = 256 + m
+    const leftId = rawTiktokenBundle[leftLoOff + m] | (rawTiktokenBundle[leftHiOff + m] << 8)
+    const rightId = rawTiktokenBundle[rightLoOff + m] | (rawTiktokenBundle[rightHiOff + m] << 8)
+    const leftTok = idToStr[leftId]
+    const rightTok = idToStr[rightId]
+    const merged = leftTok + rightTok
+    idToStr[id] = merged
+    tokenToId.set(merged, id)
+    idToToken.set(id, merged)
+    bpeRanks.set(`${leftTok}\0${rightTok}`, m)
+  }
+
+  let maxBaseId = 50255
+  if (kind === 'multilingual') {
+    idToStr[50256] = ''
+    idToToken.set(50256, '')
+    maxBaseId = 50256
+  }
+
+  const built = Object.freeze({ tokenToId, idToToken, bpeRanks, maxBaseId })
+  BUILTIN_TIKTOKEN_CACHE[kind] = built
+  return built
+}
+
 function isPlainObject (value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return false
@@ -297,6 +355,8 @@ export class WhisperTokenizer {
     const tokenToId = new Map()
     const idToToken = new Map()
     const specialIds = new Set()
+    const layout = inferWhisperSpecialLayout(config)
+    let bpeRanks = new Map()
 
     let maxBaseId = -1
     if (vocab !== null) {
@@ -312,8 +372,18 @@ export class WhisperTokenizer {
           }
         }
       }
+    } else if (layout.vocabSize >= 51864) {
+      const builtin = getBuiltinTiktokenTables(layout.vocabSize === 51864 ? 'gpt2' : 'multilingual')
+      for (const [tok, id] of builtin.tokenToId) {
+        tokenToId.set(tok, id)
+      }
+      for (const [id, tok] of builtin.idToToken) {
+        idToToken.set(id, tok)
+      }
+      bpeRanks = builtin.bpeRanks
+      maxBaseId = builtin.maxBaseId
     } else {
-      // Ensure all 256 GPT-2 single-byte tokens exist in fallback mode
+      // Ensure all 256 GPT-2 single-byte tokens exist in miniature synthetic fallback mode
       for (let b = 0; b < 256; b++) {
         const ch = BYTE_TO_CHAR[b]
         tokenToId.set(ch, b)
@@ -335,8 +405,8 @@ export class WhisperTokenizer {
       }
     }
 
-    const bpeRanks = new Map()
     if (Array.isArray(merges)) {
+      bpeRanks = new Map()
       for (let rank = 0; rank < merges.length; rank++) {
         const item = merges[rank]
         if (typeof item === 'string') {
@@ -350,7 +420,6 @@ export class WhisperTokenizer {
       }
     }
 
-    const layout = inferWhisperSpecialLayout(config)
     if (maxBaseId + 1 > layout.baseVocabEnd) {
       layout.baseVocabEnd = maxBaseId + 1
     }

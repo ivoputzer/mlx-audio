@@ -340,6 +340,22 @@ export function sanitizeWhisperWeights (weights, model = null) {
     }
 
     const tensor = weights[rawKey]
+    if (rawKey === 'alignment_heads' && model !== null && isMLXArray(tensor) && tensor.ndim === 2 && tensor.shape[1] === 2) {
+      const flat = tidy(() => tensor.astype('float32').toFloat32Array())
+      const pairs = []
+      for (let p = 0; p < flat.length; p += 2) {
+        const l = Math.trunc(flat[p])
+        const h = Math.trunc(flat[p + 1])
+        if (l >= 0 && l < model.config.n_text_layer && h >= 0 && h < model.config.n_text_head) {
+          pairs.push(Object.freeze([l, h]))
+        }
+      }
+      if (pairs.length > 0) {
+        model._alignmentHeads = Object.freeze(pairs)
+      }
+      continue
+    }
+
     const { mappedKey, isHf } = mapWhisperWeightKey(rawKey)
     if (mappedKey === null) {
       continue
@@ -373,7 +389,11 @@ export function sanitizeWhisperWeights (weights, model = null) {
     !Object.hasOwn(out, 'encoder.positional_embedding') &&
     isMLXArray(model?.encoder?.positional_embedding)
   ) {
-    defineSafe(out, 'encoder.positional_embedding', model.encoder.positional_embedding)
+    const convWeight = out['encoder.conv1.weight']
+    const targetPos = isMLXArray(convWeight) && convWeight.dtype !== model.encoder.positional_embedding.dtype
+      ? tidy(() => model.encoder.positional_embedding.astype(convWeight.dtype))
+      : model.encoder.positional_embedding
+    defineSafe(out, 'encoder.positional_embedding', targetPos)
   }
 
   return out
@@ -630,7 +650,9 @@ export class AudioEncoder extends Module {
 
     return tidy(() => {
       const batched = x.ndim === 2 ? expandDims(x, 0) : x
-      let h = gelu(this.conv1(batched))
+      const weightDtype = this.conv1.weight.dtype
+      const input = batched.dtype === weightDtype ? batched : batched.astype(weightDtype)
+      let h = gelu(this.conv1(input))
       h = gelu(this.conv2(h))
 
       const outFrames = h.shape[1]
@@ -777,9 +799,14 @@ export class Whisper extends Module {
 
     Object.defineProperties(this, {
       config: { value: normCfg, enumerable: false },
+      _alignmentHeads: { value: normCfg.alignment_heads, writable: true, enumerable: false },
       _tokenizer: { value: options.tokenizer ?? null, writable: true, enumerable: false },
       _modelDir: { value: options.modelDir ?? null, writable: true, enumerable: false }
     })
+  }
+
+  get alignmentHeads () {
+    return this._alignmentHeads
   }
 
   get tokenizer () {

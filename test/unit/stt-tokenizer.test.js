@@ -64,7 +64,7 @@ describe('mlx-stt Whisper byte-level BPE & timestamp tokenizer', () => {
     ])
     assert.deepEqual(tokMulti.sotSequence(), [50258, 50259, 50359])
 
-    // 3. Multilingual large-v3 / turbo (n_vocab = 51866, 100 languages incl. yue)
+    // 3. Multilingual large-v3 / turbo (n_vocab = 51866, 100 languages incl. yue) + built-in tiktoken BPE subword parity
     const tokV3 = new WhisperTokenizer({ config: { vocab_size: 51866 } })
     assert.equal(tokV3.getLanguageToken('yue'), 50358)
     assert.equal(tokV3.translate, 50359)
@@ -72,6 +72,14 @@ describe('mlx-stt Whisper byte-level BPE & timestamp tokenizer', () => {
     assert.equal(tokV3.noTimestamps, 50364)
     assert.equal(tokV3.timestampBegin, 50365)
     assert.equal(tokV3.timestampEnd, 51865)
+
+    const phrase = ' Testing our Apple Silicon runtime pipeline and codebase.'
+    const v3Ids = tokV3.encode(phrase)
+    assert.deepEqual(v3Ids, [45517, 527, 6373, 25351, 34474, 15517, 293, 3089, 17429, 13])
+    assert.equal(tokV3.decode([...v3Ids, 50256]), phrase)
+
+    const tokEnCached = WhisperTokenizer.fromPretrained(null, { n_vocab: 51864 })
+    assert.equal(tokEnCached.decode(tokEnCached.encode(phrase)), phrase)
 
     // 4. Miniature synthetic checkpoint (n_vocab = 512)
     const tokMini = new WhisperTokenizer({ config: { n_vocab: 512, isMultilingual: true } })
