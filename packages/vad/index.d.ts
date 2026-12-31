@@ -1,7 +1,36 @@
+import type { SileroVAD } from './lib/silero.js'
+
 export declare const version: string
 
+export {
+  SILERO_SUPPORTED_SAMPLE_RATES,
+  normalizeSileroConfig,
+  sanitizeSileroWeights,
+  SileroStftFrontend,
+  SileroEncoderBlock,
+  SileroLSTMCell,
+  SileroVAD,
+  loadSileroVad
+} from './lib/silero.js'
+
+export type {
+  SileroSampleRate,
+  SileroConfigInput,
+  SileroConfig,
+  SileroLstmState,
+  SileroPredictBatchOptions,
+  SanitizeSileroWeightsOptions,
+  LoadSileroVadOptions
+} from './lib/silero.js'
+
 export interface VadOptions {
-  /** Audio sample rate in Hz (`16000` default; must be an integer `>= 1000`). */
+  /** Optional stateful neural `SileroVAD` model instance (`null` default uses zero-weight Metal spectral + RMS VAD). */
+  model?: SileroVAD | null
+  /** Neural speech onset probability threshold in `(0, 1)` when `model` is supplied (`0.5` default). */
+  threshold?: number
+  /** Neural speech sustain/offset probability threshold in `[0, threshold]` when `model` is supplied (`threshold - 0.15` default). */
+  negThreshold?: number
+  /** Audio sample rate in Hz (`16000` default; must match `model.sampleRate` when `model` is supplied). */
   sampleRate?: number
   /** Analysis frame duration in milliseconds (`20` default). */
   frameMs?: number
@@ -64,6 +93,8 @@ export declare function chunkAudioForStt (
  * Push-based streaming Voice Activity Detector emitting completed `SpeechSegment`s with global sample/time offsets.
  */
 export declare class VADStream {
+  readonly model: SileroVAD | null
+  readonly isSpeaking: boolean
   readonly sampleRate: number
   readonly frameSamples: number
   readonly totalSamplesProcessed: number

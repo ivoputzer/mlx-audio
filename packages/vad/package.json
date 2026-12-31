@@ -1,7 +1,7 @@
 {
   "name": "mlx-vad",
   "version": "0.1.0",
-  "description": "Apple Silicon Metal spectral and RMS energy voice activity detector, 30-second Whisper valley chunker, and streaming VADStream for Node.js.",
+  "description": "Apple Silicon Metal spectral, RMS energy, and stateful neural Silero voice activity detector, 30-second Whisper valley chunker, and streaming VADStream for Node.js.",
   "license": "MIT",
   "author": "Ivo von Putzer Reibegg",
   "type": "module",
@@ -29,6 +29,10 @@
     ".": {
       "types": "./index.d.ts",
       "default": "./index.js"
+    },
+    "./silero": {
+      "types": "./lib/silero.d.ts",
+      "default": "./lib/silero.js"
     }
   },
   "files": [
@@ -50,6 +54,7 @@
   ],
   "dependencies": {
     "mlx-core": "^1.1.0",
+    "mlx-nn": "^0.1.0",
     "mlx-audio": "^0.1.0"
   }
 }

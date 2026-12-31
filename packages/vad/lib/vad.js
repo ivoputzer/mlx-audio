@@ -12,6 +12,7 @@ import {
   tidy
 } from 'mlx-core'
 import { hannWindow, rfftMagnitude } from 'mlx-core/fft'
+import { SileroVAD } from './silero.js'
 
 function isPlainObject (value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -27,11 +28,47 @@ function parseVadOptions (options, fnName) {
   }
   const opts = options
 
-  const sampleRate = opts.sampleRate === undefined ? 16000 : opts.sampleRate
+  const model = opts.model === undefined || opts.model === null ? null : opts.model
+  if (model !== null) {
+    if (!(model instanceof SileroVAD)) {
+      throw new MLXError(ERR_CODES.INVALID_ARG, `${fnName}() model must be a SileroVAD instance or null`)
+    }
+    if (model.disposed) {
+      throw new MLXError(ERR_CODES.DISPOSED, `${fnName}() received a disposed SileroVAD model`)
+    }
+  }
+
+  const sampleRate = opts.sampleRate === undefined
+    ? (model !== null ? model.sampleRate : 16000)
+    : opts.sampleRate
   if (typeof sampleRate !== 'number' || !Number.isInteger(sampleRate) || sampleRate < 1000) {
     throw new MLXError(
       ERR_CODES.INVALID_ARG,
       `${fnName}() sampleRate must be an integer >= 1000, received ${String(sampleRate)}`
+    )
+  }
+  if (model !== null && sampleRate !== model.sampleRate) {
+    throw new MLXError(
+      ERR_CODES.INVALID_ARG,
+      `${fnName}() sampleRate (${sampleRate}) does not match SileroVAD model sampleRate (${model.sampleRate})`
+    )
+  }
+
+  const threshold = opts.threshold === undefined ? 0.5 : opts.threshold
+  if (typeof threshold !== 'number' || !Number.isFinite(threshold) || threshold <= 0 || threshold >= 1) {
+    throw new MLXError(
+      ERR_CODES.INVALID_ARG,
+      `${fnName}() threshold must be a finite number in (0, 1), received ${String(threshold)}`
+    )
+  }
+
+  const negThreshold = opts.negThreshold === undefined
+    ? Math.max(0.05, threshold - 0.15)
+    : opts.negThreshold
+  if (typeof negThreshold !== 'number' || !Number.isFinite(negThreshold) || negThreshold < 0 || negThreshold > threshold) {
+    throw new MLXError(
+      ERR_CODES.INVALID_ARG,
+      `${fnName}() negThreshold must satisfy 0 <= negThreshold <= threshold (${threshold}), received ${String(negThreshold)}`
     )
   }
 
@@ -83,12 +120,17 @@ function parseVadOptions (options, fnName) {
     )
   }
 
-  const frameSamples = Math.max(4, Math.round((sampleRate * frameMs) / 1000))
+  const frameSamples = model !== null
+    ? model.windowSamples
+    : Math.max(4, Math.round((sampleRate * frameMs) / 1000))
   const minSpeechSamples = Math.round((sampleRate * minSpeechMs) / 1000)
   const minSilenceFrames = Math.max(1, Math.round((sampleRate * minSilenceMs) / (1000 * frameSamples)))
   const padSamples = Math.round((sampleRate * speechPadMs) / 1000)
 
   return {
+    model,
+    threshold,
+    negThreshold,
     sampleRate,
     frameMs,
     energyThresholdDb,
@@ -146,7 +188,18 @@ export function detectSpeechSegments (samples, options = {}) {
     return []
   }
 
-  const { frameSamples, sampleRate, energyThresholdDb, speechBandRatio, minSpeechSamples, minSilenceFrames, padSamples } = cfg
+  const {
+    model,
+    threshold,
+    negThreshold,
+    frameSamples,
+    sampleRate,
+    energyThresholdDb,
+    speechBandRatio,
+    minSpeechSamples,
+    minSilenceFrames,
+    padSamples
+  } = cfg
   const numFrames = Math.ceil(totalSamples / frameSamples)
   const paddedLen = numFrames * frameSamples
   let framedBuffer = samples
@@ -155,9 +208,25 @@ export function detectSpeechSegments (samples, options = {}) {
     framedBuffer.set(samples, 0)
   }
 
-  const { meanSq, ratios } = computeFrameFeaturesGpu(framedBuffer, numFrames, frameSamples, sampleRate)
-  const sustainDb = energyThresholdDb - 4.0
-  const sustainRatio = speechBandRatio * 0.75
+  let onsetFlags
+  let sustainFlags
+  if (model !== null) {
+    const probs = model.predictBatch(framedBuffer, { resetBefore: true })
+    onsetFlags = Array.from(probs, p => p >= threshold)
+    sustainFlags = Array.from(probs, p => p >= negThreshold)
+  } else {
+    const { meanSq, ratios } = computeFrameFeaturesGpu(framedBuffer, numFrames, frameSamples, sampleRate)
+    const sustainDb = energyThresholdDb - 4.0
+    const sustainRatio = speechBandRatio * 0.75
+    onsetFlags = new Array(numFrames)
+    sustainFlags = new Array(numFrames)
+    for (let f = 0; f < numFrames; f++) {
+      const db = meanSqToDb(meanSq[f])
+      const ratio = ratios[f]
+      onsetFlags[f] = db >= energyThresholdDb && ratio >= speechBandRatio
+      sustainFlags[f] = db >= sustainDb && ratio >= sustainRatio
+    }
+  }
 
   const rawSegments = []
   let inSpeech = false
@@ -166,17 +235,14 @@ export function detectSpeechSegments (samples, options = {}) {
   let silenceCount = 0
 
   for (let f = 0; f < numFrames; f++) {
-    const db = meanSqToDb(meanSq[f])
-    const ratio = ratios[f]
-
     if (!inSpeech) {
-      if (db >= energyThresholdDb && ratio >= speechBandRatio) {
+      if (onsetFlags[f]) {
         inSpeech = true
         segStartFrame = f
         lastActiveFrame = f
         silenceCount = 0
       }
-    } else if (db >= sustainDb && ratio >= sustainRatio) {
+    } else if (sustainFlags[f]) {
       lastActiveFrame = f
       silenceCount = 0
     } else {
@@ -333,6 +399,17 @@ export class VADStream {
   constructor (options = {}) {
     this.#cfg = parseVadOptions(options, 'VADStream')
     this.#carry = new Float32Array(this.#cfg.frameSamples)
+    if (this.#cfg.model !== null) {
+      this.#cfg.model.resetState()
+    }
+  }
+
+  get model () {
+    return this.#cfg.model
+  }
+
+  get isSpeaking () {
+    return this.#inSpeech
   }
 
   get sampleRate () {
@@ -359,6 +436,9 @@ export class VADStream {
 
   #stepFrames (framedBuf, numFrames, maxEndSample) {
     const {
+      model,
+      threshold,
+      negThreshold,
       frameSamples,
       sampleRate,
       energyThresholdDb,
@@ -367,24 +447,40 @@ export class VADStream {
       minSilenceFrames,
       padSamples
     } = this.#cfg
-    const sustainDb = energyThresholdDb - 4.0
-    const sustainRatio = speechBandRatio * 0.75
-    const { meanSq, ratios } = computeFrameFeaturesGpu(framedBuf, numFrames, frameSamples, sampleRate)
+
+    let onsetFlags
+    let sustainFlags
+    if (model !== null) {
+      const probs = model.predictBatch(framedBuf)
+      onsetFlags = Array.from(probs, p => p >= threshold)
+      sustainFlags = Array.from(probs, p => p >= negThreshold)
+    } else {
+      const sustainDb = energyThresholdDb - 4.0
+      const sustainRatio = speechBandRatio * 0.75
+      const { meanSq, ratios } = computeFrameFeaturesGpu(framedBuf, numFrames, frameSamples, sampleRate)
+      onsetFlags = new Array(numFrames)
+      sustainFlags = new Array(numFrames)
+      for (let i = 0; i < numFrames; i++) {
+        const db = meanSqToDb(meanSq[i])
+        const ratio = ratios[i]
+        onsetFlags[i] = db >= energyThresholdDb && ratio >= speechBandRatio
+        sustainFlags[i] = db >= sustainDb && ratio >= sustainRatio
+      }
+    }
+
     const emitted = []
 
     for (let i = 0; i < numFrames; i++) {
       const globalFrame = this.#totalFrames++
-      const db = meanSqToDb(meanSq[i])
-      const ratio = ratios[i]
 
       if (!this.#inSpeech) {
-        if (db >= energyThresholdDb && ratio >= speechBandRatio) {
+        if (onsetFlags[i]) {
           this.#inSpeech = true
           this.#segStartFrame = globalFrame
           this.#lastActiveFrame = globalFrame
           this.#silenceCount = 0
         }
-      } else if (db >= sustainDb && ratio >= sustainRatio) {
+      } else if (sustainFlags[i]) {
         this.#lastActiveFrame = globalFrame
         this.#silenceCount = 0
       } else {
@@ -491,6 +587,9 @@ export class VADStream {
     this.#lastActiveFrame = 0
     this.#silenceCount = 0
     this.#lastEmittedEnd = 0
+    if (this.#cfg.model !== null && !this.#cfg.model.disposed) {
+      this.#cfg.model.resetState()
+    }
     return this
   }
 

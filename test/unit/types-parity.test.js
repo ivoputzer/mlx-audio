@@ -27,7 +27,8 @@ const WORKSPACES = [
     name: 'mlx-vad',
     version: '0.1.0',
     entrypoints: [
-      ['mlx-vad', 'index.d.ts']
+      ['mlx-vad', 'index.d.ts'],
+      ['mlx-vad/silero', 'lib/silero.d.ts']
     ],
     privatePath: 'mlx-vad/lib/vad.js'
   },
