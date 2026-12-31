@@ -13,6 +13,7 @@ import {
 import { resolveModelDir } from 'mlx-nn/io'
 import { loadAudio, logMelSpectrogram, padOrTrim } from 'mlx-audio'
 import { chunkAudioForStt } from 'mlx-vad'
+import { SECONDS_PER_WHISPER_FRAME, extractWhisperWordTimestamps } from './align.js'
 import { formatTranscription } from './format.js'
 import { Moonshine, loadMoonshine, transcribeMoonshine } from './moonshine.js'
 import { WhisperTokenizer, resolveLanguageCode } from './tokenizer.js'
@@ -404,6 +405,7 @@ function decodeWindowAtTemperature (model, xa, tokenizer, promptTokens, {
   let stepLogits = new Float32Array(prefillRaw.subarray(lastPromptOffset, lastPromptOffset + nVocab))
 
   const generated = []
+  const generatedProbs = []
   let sumLogprob = 0
 
   for (let step = 0; step < maxBudget; step++) {
@@ -428,6 +430,7 @@ function decodeWindowAtTemperature (model, xa, tokenizer, promptTokens, {
     }
 
     generated.push(tokenId)
+    generatedProbs.push(Math.exp(logProb))
     sumLogprob += logProb
 
     if (step + 1 < maxBudget) {
@@ -445,6 +448,7 @@ function decodeWindowAtTemperature (model, xa, tokenizer, promptTokens, {
 
   return {
     tokens: generated,
+    tokenProbs: generatedProbs,
     text,
     avgLogprob,
     noSpeechProb,
@@ -456,6 +460,8 @@ function decodeWindowWithFallback (model, windowSamples, tokenizer, {
   language,
   task,
   timestamps,
+  wordTimestamps,
+  medfiltWidth,
   temperatures,
   compressionRatioThreshold,
   logprobThreshold,
@@ -508,23 +514,69 @@ function decodeWindowWithFallback (model, windowSamples, tokenizer, {
     }
   }
 
+  const nonSpecialProbs = []
+  for (let i = 0; i < chosen.tokens.length; i++) {
+    if (!tokenizer.isSpecialToken(chosen.tokens[i])) {
+      nonSpecialProbs.push(chosen.tokenProbs[i])
+    }
+  }
+
+  const attachSegmentWords = (seg, segProbs) => {
+    if (!wordTimestamps) return seg
+    const relStart = Math.max(0, seg.start - timeOffsetSec)
+    const relEnd = Math.max(relStart + SECONDS_PER_WHISPER_FRAME, seg.end - timeOffsetSec)
+    const startFrameOffset = Math.min(xa.shape[1] - 1, Math.floor(relStart / SECONDS_PER_WHISPER_FRAME))
+    const spanFromFrame = Math.max(SECONDS_PER_WHISPER_FRAME, relEnd - startFrameOffset * SECONDS_PER_WHISPER_FRAME)
+    const numFrames = Math.max(1, Math.ceil(spanFromFrame / SECONDS_PER_WHISPER_FRAME))
+
+    const words = extractWhisperWordTimestamps(
+      model,
+      xa,
+      tokenizer,
+      promptTokens,
+      seg.tokens,
+      segProbs,
+      {
+        timeOffsetSec,
+        startFrameOffset,
+        numFrames,
+        medfiltWidth,
+        maxDurationSec: spanFromFrame
+      }
+    )
+    return {
+      ...seg,
+      start: words[0].start,
+      end: words[words.length - 1].end,
+      words
+    }
+  }
+
   if (timestamps) {
     const parsed = tokenizer.decodeWithTimestamps(chosen.tokens, {
       timeOffset: timeOffsetSec,
       windowDuration: windowDurationSec
     })
+    const segments = []
+    let probCursor = 0
+    for (let i = 0; i < parsed.segments.length; i++) {
+      const rawSeg = parsed.segments[i]
+      const segProbs = nonSpecialProbs.slice(probCursor, probCursor + rawSeg.tokens.length)
+      probCursor += rawSeg.tokens.length
+      const trimmedText = rawSeg.text.trim()
+      if (trimmedText.length === 0) continue
+      segments.push(attachSegmentWords({
+        start: rawSeg.start,
+        end: rawSeg.end,
+        text: trimmedText,
+        tokens: rawSeg.tokens,
+        avgLogprob: chosen.avgLogprob,
+        noSpeechProb: chosen.noSpeechProb
+      }, segProbs))
+    }
     return {
       silent: false,
-      segments: parsed.segments
-        .filter(seg => seg.text.trim().length > 0)
-        .map(seg => ({
-          start: seg.start,
-          end: seg.end,
-          text: seg.text.trim(),
-          tokens: seg.tokens,
-          avgLogprob: chosen.avgLogprob,
-          noSpeechProb: chosen.noSpeechProb
-        }))
+      segments
     }
   }
 
@@ -537,14 +589,14 @@ function decodeWindowWithFallback (model, windowSamples, tokenizer, {
   return {
     silent: false,
     segments: [
-      {
+      attachSegmentWords({
         start: Math.round(timeOffsetSec * 1000) / 1000,
         end: Math.round((timeOffsetSec + windowDurationSec) * 1000) / 1000,
         text: trimmed,
         tokens: textOnlyTokens,
         avgLogprob: chosen.avgLogprob,
         noSpeechProb: chosen.noSpeechProb
-      }
+      }, nonSpecialProbs)
     ]
   }
 }
@@ -587,6 +639,8 @@ export async function transcribe (audioOrPath, options = {}) {
   }
 
   const timestamps = options.timestamps === undefined ? true : Boolean(options.timestamps)
+  const wordTimestamps = Boolean(options.wordTimestamps ?? false)
+  const medfiltWidth = options.medfiltWidth === undefined ? 7 : options.medfiltWidth
   const useVad = options.vad === undefined ? true : Boolean(options.vad)
   const temperatures = parseTemperatures(options.temperatures)
   const compressionRatioThreshold = options.compressionRatioThreshold === undefined
@@ -704,6 +758,8 @@ export async function transcribe (audioOrPath, options = {}) {
         language: resolvedLanguage,
         task,
         timestamps,
+        wordTimestamps,
+        medfiltWidth,
         temperatures,
         compressionRatioThreshold,
         logprobThreshold,
@@ -717,7 +773,7 @@ export async function transcribe (audioOrPath, options = {}) {
 
       for (let s = 0; s < decoded.segments.length; s++) {
         const seg = decoded.segments[s]
-        allSegments.push({
+        const entry = {
           id: allSegments.length,
           start: seg.start,
           end: seg.end,
@@ -725,7 +781,11 @@ export async function transcribe (audioOrPath, options = {}) {
           tokens: seg.tokens,
           avgLogprob: seg.avgLogprob,
           noSpeechProb: seg.noSpeechProb
-        })
+        }
+        if (seg.words !== undefined) {
+          entry.words = seg.words
+        }
+        allSegments.push(entry)
         rollingPromptTokens.push(...seg.tokens)
       }
       if (rollingPromptTokens.length > 224) {

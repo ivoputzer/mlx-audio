@@ -9,8 +9,11 @@ import {
   expandDims,
   isMLXArray,
   keep,
+  matmul,
+  mul,
   reshape,
   slice,
+  softmax,
   squeeze,
   tidy,
   transpose,
@@ -171,6 +174,30 @@ export function normalizeWhisperConfig (rawConfig) {
     ? { ...rawConfig.quantization }
     : (isPlainObject(rawConfig.quantization_config) ? { ...rawConfig.quantization_config } : null)
 
+  let alignmentHeads = null
+  const rawAlignmentHeads = rawConfig.alignment_heads ?? rawConfig.alignmentHeads
+  if (Array.isArray(rawAlignmentHeads) && rawAlignmentHeads.length > 0) {
+    const validPairs = []
+    for (let i = 0; i < rawAlignmentHeads.length; i++) {
+      const pair = rawAlignmentHeads[i]
+      if (
+        Array.isArray(pair) &&
+        pair.length === 2 &&
+        Number.isInteger(pair[0]) &&
+        Number.isInteger(pair[1]) &&
+        pair[0] >= 0 &&
+        pair[0] < nTextLayer &&
+        pair[1] >= 0 &&
+        pair[1] < nTextHead
+      ) {
+        validPairs.push(Object.freeze([pair[0], pair[1]]))
+      }
+    }
+    if (validPairs.length > 0) {
+      alignmentHeads = Object.freeze(validPairs)
+    }
+  }
+
   return Object.freeze({
     n_mels: nMels,
     n_audio_ctx: nAudioCtx,
@@ -182,6 +209,7 @@ export function normalizeWhisperConfig (rawConfig) {
     n_text_state: nTextState,
     n_text_head: nTextHead,
     n_text_layer: nTextLayer,
+    alignment_heads: alignmentHeads,
     quantization
   })
 }
@@ -430,7 +458,12 @@ export class MultiHeadCrossAttention extends Module {
   }
 
   forward (x, xa = null, options = {}) {
-    const { mask = null, selfCache = null, crossCache = null } = options
+    const {
+      mask = null,
+      selfCache = null,
+      crossCache = null,
+      returnAttentionWeights = false
+    } = options
     const [batch, qLen] = x.shape
 
     return tidy(() => {
@@ -478,6 +511,17 @@ export class MultiHeadCrossAttention extends Module {
         }
       }
 
+      if (returnAttentionWeights) {
+        const scores = mul(matmul(q, transpose(k, [0, 1, 3, 2])), this.scale)
+        const weights = softmax(scores, { axis: -1 })
+        const attn = matmul(weights, v)
+        const merged = reshape(
+          contiguous(transpose(attn, [0, 2, 1, 3])),
+          [batch, qLen, this.nState]
+        )
+        return [this.out(merged), weights]
+      }
+
       const sdpaOpts = { scale: this.scale }
       if (mask === 'causal') {
         sdpaOpts.maskMode = 'causal'
@@ -518,14 +562,30 @@ export class ResidualAttentionBlock extends Module {
   }
 
   forward (x, xa = null, options = {}) {
-    const { mask = null, selfCache = null, crossCache = null } = options
+    const {
+      mask = null,
+      selfCache = null,
+      crossCache = null,
+      returnCrossAttentionWeights = false
+    } = options
     return tidy(() => {
       let h = add(x, this.attn(this.attn_ln(x), null, { mask, selfCache }))
+      let crossWeights = null
       if (this.hasCrossAttention && xa !== null) {
-        h = add(h, this.cross_attn(this.cross_attn_ln(h), xa, { crossCache }))
+        if (returnCrossAttentionWeights) {
+          const [cOut, cWeights] = this.cross_attn(this.cross_attn_ln(h), xa, {
+            crossCache,
+            returnAttentionWeights: true
+          })
+          h = add(h, cOut)
+          crossWeights = cWeights
+        } else {
+          h = add(h, this.cross_attn(this.cross_attn_ln(h), xa, { crossCache }))
+        }
       }
       const ffn = this.mlp2(gelu(this.mlp1(this.mlp_ln(h))))
-      return add(h, ffn)
+      const out = add(h, ffn)
+      return returnCrossAttentionWeights ? [out, crossWeights] : out
     })
   }
 }
@@ -643,6 +703,7 @@ export class TextDecoder extends Module {
     }
 
     const cache = options.cache ?? null
+    const returnCrossAttentions = Boolean(options.returnCrossAttentions ?? false)
     const was1d = x.ndim === 1
     const seqLen = was1d ? x.shape[0] : x.shape[1]
     const offset = cache !== null ? cache.offset : 0
@@ -665,15 +726,28 @@ export class TextDecoder extends Module {
         mask = offset === 0 ? 'causal' : buildOffsetCausalMask(seqLen, offset, h.dtype)
       }
 
+      const crossAttentions = returnCrossAttentions ? new Array(this.nLayer) : null
       for (let i = 0; i < this.nLayer; i++) {
         const selfCache = cache !== null ? cache.selfCaches[i] : null
         const crossCache = cache !== null ? cache.crossCaches[i] : null
-        h = this.blocks[i](h, xa, { mask, selfCache, crossCache })
+        if (returnCrossAttentions) {
+          const [nextH, crossW] = this.blocks[i](h, xa, {
+            mask,
+            selfCache,
+            crossCache,
+            returnCrossAttentionWeights: true
+          })
+          h = nextH
+          crossAttentions[i] = was1d ? squeeze(crossW, 0) : crossW
+        } else {
+          h = this.blocks[i](h, xa, { mask, selfCache, crossCache })
+        }
       }
 
       h = this.ln(h)
-      const logits = this.token_embedding.asLinear(h)
-      return was1d ? squeeze(logits, 0) : logits
+      const rawLogits = this.token_embedding.asLinear(h)
+      const logits = was1d ? squeeze(rawLogits, 0) : rawLogits
+      return returnCrossAttentions ? { logits, crossAttentions } : logits
     })
   }
 }

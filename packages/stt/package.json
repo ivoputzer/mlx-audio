@@ -41,6 +41,10 @@
       "types": "./lib/moonshine.d.ts",
       "default": "./lib/moonshine.js"
     },
+    "./align": {
+      "types": "./lib/align.d.ts",
+      "default": "./lib/align.js"
+    },
     "./tokenizer": {
       "types": "./lib/tokenizer.d.ts",
       "default": "./lib/tokenizer.js"

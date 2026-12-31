@@ -25,6 +25,10 @@ export interface TranscribeOptions {
   task?: 'transcribe' | 'translate'
   /** Emit segment timestamps (`true` default). */
   timestamps?: boolean
+  /** Populate `segment.words = [{ word, start, end, probability }]` via cross-attention DTW (`false` default). */
+  wordTimestamps?: boolean
+  /** Odd sliding median filter width for cross-attention DTW smoothing (`7` default). */
+  medfiltWidth?: number
   /** Pre-segment speech and skip silence via `mlx-vad` (`true` default). */
   vad?: boolean
   /** Custom `mlx-vad` thresholds forwarded to `chunkAudioForStt()`. */

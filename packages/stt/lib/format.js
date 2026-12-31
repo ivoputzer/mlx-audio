@@ -55,8 +55,13 @@ export function formatTxt (result) {
   return text.length > 0 ? `${text}\n` : ''
 }
 
-export function formatSrt (result) {
+export function formatSrt (result, options = {}) {
   assertResultObject(result, 'formatSrt')
+  if (!isPlainObject(options)) {
+    throw new MLXError(ERR_CODES.INVALID_ARG, 'formatSrt() options must be a plain object')
+  }
+  const useWordTimestamps = options.wordTimestamps !== false
+  const wordLevel = Boolean(options.wordLevel ?? false)
   const segments = Array.isArray(result.segments) ? result.segments : []
   const cues = []
   let cueIndex = 1
@@ -65,6 +70,35 @@ export function formatSrt (result) {
     const seg = segments[i]
     const text = String(seg.text ?? '').trim()
     if (text.length === 0) continue
+
+    if (useWordTimestamps && Array.isArray(seg.words) && seg.words.length > 0) {
+      const cleanWords = seg.words
+        .map(w => ({ word: String(w.word ?? '').trim(), start: w.start, end: w.end }))
+        .filter(w => w.word.length > 0)
+
+      if (cleanWords.length > 0) {
+        if (wordLevel) {
+          for (let w = 0; w < cleanWords.length; w++) {
+            const item = cleanWords[w]
+            const startStr = formatTimestamp(item.start, { separator: ',' })
+            const endStr = formatTimestamp(Math.max(item.start, item.end), { separator: ',' })
+            cues.push(`${cueIndex++}\n${startStr} --> ${endStr}\n${item.word}`)
+          }
+        } else {
+          for (let w = 0; w < cleanWords.length; w++) {
+            const item = cleanWords[w]
+            const startStr = formatTimestamp(item.start, { separator: ',' })
+            const endStr = formatTimestamp(Math.max(item.start, item.end), { separator: ',' })
+            const highlighted = cleanWords
+              .map((cw, idx) => (idx === w ? `<u>${cw.word}</u>` : cw.word))
+              .join(' ')
+            cues.push(`${cueIndex++}\n${startStr} --> ${endStr}\n${highlighted}`)
+          }
+        }
+        continue
+      }
+    }
+
     const startStr = formatTimestamp(seg.start, { separator: ',' })
     const endStr = formatTimestamp(Math.max(seg.start, seg.end), { separator: ',' })
     cues.push(`${cueIndex++}\n${startStr} --> ${endStr}\n${text}`)
@@ -73,8 +107,13 @@ export function formatSrt (result) {
   return cues.length > 0 ? `${cues.join('\n\n')}\n` : ''
 }
 
-export function formatVtt (result) {
+export function formatVtt (result, options = {}) {
   assertResultObject(result, 'formatVtt')
+  if (!isPlainObject(options)) {
+    throw new MLXError(ERR_CODES.INVALID_ARG, 'formatVtt() options must be a plain object')
+  }
+  const useWordTimestamps = options.wordTimestamps !== false
+  const wordLevel = Boolean(options.wordLevel ?? false)
   const segments = Array.isArray(result.segments) ? result.segments : []
   const cues = []
 
@@ -82,6 +121,32 @@ export function formatVtt (result) {
     const seg = segments[i]
     const text = String(seg.text ?? '').trim()
     if (text.length === 0) continue
+
+    if (useWordTimestamps && Array.isArray(seg.words) && seg.words.length > 0) {
+      const cleanWords = seg.words
+        .map(w => ({ word: String(w.word ?? '').trim(), start: w.start, end: w.end }))
+        .filter(w => w.word.length > 0)
+
+      if (cleanWords.length > 0) {
+        if (wordLevel) {
+          for (let w = 0; w < cleanWords.length; w++) {
+            const item = cleanWords[w]
+            const startStr = formatTimestamp(item.start, { separator: '.' })
+            const endStr = formatTimestamp(Math.max(item.start, item.end), { separator: '.' })
+            cues.push(`${startStr} --> ${endStr}\n${item.word}`)
+          }
+        } else {
+          const startStr = formatTimestamp(seg.start, { separator: '.' })
+          const endStr = formatTimestamp(Math.max(seg.start, seg.end), { separator: '.' })
+          const inlineTagged = cleanWords
+            .map(w => `<${formatTimestamp(w.start, { separator: '.' })}>${w.word}`)
+            .join(' ')
+          cues.push(`${startStr} --> ${endStr}\n${inlineTagged}`)
+        }
+        continue
+      }
+    }
+
     const startStr = formatTimestamp(seg.start, { separator: '.' })
     const endStr = formatTimestamp(Math.max(seg.start, seg.end), { separator: '.' })
     cues.push(`${startStr} --> ${endStr}\n${text}`)
@@ -105,16 +170,16 @@ export function formatJson (result, options = {}) {
   return `${JSON.stringify(payload, null, indent)}\n`
 }
 
-export function formatTranscription (result, format) {
+export function formatTranscription (result, format, options = {}) {
   switch (format) {
     case 'txt':
       return formatTxt(result)
     case 'srt':
-      return formatSrt(result)
+      return formatSrt(result, options)
     case 'vtt':
-      return formatVtt(result)
+      return formatVtt(result, options)
     case 'json':
-      return formatJson(result)
+      return formatJson(result, options)
     default:
       throw new MLXError(
         ERR_CODES.INVALID_ARG,

@@ -40,6 +40,16 @@ export {
 } from './lib/moonshine.js'
 
 export {
+  SECONDS_PER_WHISPER_FRAME,
+  dtw,
+  medianFilter,
+  resolveAlignmentHeads,
+  splitTokensIntoWords,
+  alignCrossAttentionWords,
+  extractWhisperWordTimestamps
+} from './lib/align.js'
+
+export {
   formatTimestamp,
   formatTxt,
   formatSrt,

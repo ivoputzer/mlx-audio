@@ -21,6 +21,7 @@ Options:
   -o, --output <file>         Write output to file instead of stdout
       --no-vad                Disable mlx-vad pre-segmentation
       --no-timestamps         Disable timestamp token generation
+      --word-timestamps       Compute cross-attention DTW word-level timestamps
   -v, --version               Print version and exit
   -h, --help                  Show this help message and exit
 `
@@ -48,6 +49,7 @@ export async function runCli (argv = process.argv.slice(2), io = {}, config = {}
         output: { type: 'string', short: 'o' },
         vad: { type: 'boolean', default: true },
         timestamps: { type: 'boolean', default: true },
+        'word-timestamps': { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h', default: false },
         version: { type: 'boolean', short: 'v', default: false }
       }
@@ -98,7 +100,8 @@ export async function runCli (argv = process.argv.slice(2), io = {}, config = {}
       language: values.language ?? null,
       task: values.task ?? 'transcribe',
       vad: values.vad,
-      timestamps: values.timestamps
+      timestamps: values.timestamps,
+      wordTimestamps: values['word-timestamps']
     })
 
     const formatted = typeof res === 'string'

@@ -39,6 +39,7 @@ export type {
   CrossCacheSlot,
   WhisperAttentionOptions,
   TextDecoderForwardOptions,
+  TextDecoderCrossAttentionResult,
   WhisperInitOptions,
   LoadWhisperOptions
 } from './lib/whisper.js'
@@ -81,6 +82,25 @@ export type {
 } from './lib/moonshine.js'
 
 export {
+  SECONDS_PER_WHISPER_FRAME,
+  dtw,
+  medianFilter,
+  resolveAlignmentHeads,
+  splitTokensIntoWords,
+  alignCrossAttentionWords,
+  extractWhisperWordTimestamps
+} from './lib/align.js'
+
+export type {
+  FlatMatrix2D,
+  DtwPath,
+  WordTimestamp,
+  TokenWordGroup,
+  AlignCrossAttentionOptions,
+  ExtractWhisperWordsOptions
+} from './lib/align.js'
+
+export {
   formatTimestamp,
   formatTxt,
   formatSrt,
@@ -94,6 +114,7 @@ export type {
   TranscriptionResult,
   TranscriptionOutputFormat,
   FormatTimestampOptions,
+  FormatSubtitleOptions,
   FormatJsonOptions
 } from './lib/format.js'
 

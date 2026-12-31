@@ -35,6 +35,9 @@ export interface WhisperConfigInput {
   max_target_positions?: number
   decoder_attention_heads?: number
   decoder_layers?: number
+  // Optional cross-attention DTW alignment heads [[layerIndex, headIndex], ...]
+  alignment_heads?: ReadonlyArray<readonly [number, number]> | null
+  alignmentHeads?: ReadonlyArray<readonly [number, number]> | null
   // Optional quantization metadata
   quantization?: QuantizeOptions | Record<string, unknown> | null
   quantization_config?: QuantizeOptions | Record<string, unknown> | null
@@ -52,6 +55,7 @@ export interface WhisperConfig {
   readonly n_text_state: number
   readonly n_text_head: number
   readonly n_text_layer: number
+  readonly alignment_heads: ReadonlyArray<readonly [number, number]> | null
   readonly quantization: Record<string, unknown> | null
 }
 
@@ -76,11 +80,11 @@ export interface WhisperAttentionOptions {
   mask?: MLXArray | 'causal' | null
   selfCache?: KVCache | null
   crossCache?: CrossCacheSlot | null
+  returnAttentionWeights?: boolean
+  returnCrossAttentionWeights?: boolean
 }
 
-export declare class MultiHeadCrossAttention extends Module<
-  (x: MLXArray, xa?: MLXArray | null, options?: WhisperAttentionOptions) => MLXArray
-> {
+export declare class MultiHeadCrossAttention extends Module {
   query: Linear | QuantizedLinear
   key: Linear | QuantizedLinear
   value: Linear | QuantizedLinear
@@ -90,12 +94,11 @@ export declare class MultiHeadCrossAttention extends Module<
   readonly headDim: number
   readonly scale: number
   constructor (nState: number, nHead: number, options?: { dtype?: FloatingDTypeName })
-  forward (x: MLXArray, xa?: MLXArray | null, options?: WhisperAttentionOptions): MLXArray
+  forward (x: MLXArray, xa: MLXArray | null, options: WhisperAttentionOptions & { returnAttentionWeights: true }): [MLXArray, MLXArray]
+  forward (x: MLXArray, xa?: MLXArray | null, options?: WhisperAttentionOptions): MLXArray | [MLXArray, MLXArray]
 }
 
-export declare class ResidualAttentionBlock extends Module<
-  (x: MLXArray, xa?: MLXArray | null, options?: WhisperAttentionOptions) => MLXArray
-> {
+export declare class ResidualAttentionBlock extends Module {
   attn: MultiHeadCrossAttention
   attn_ln: LayerNorm
   cross_attn?: MultiHeadCrossAttention
@@ -109,7 +112,8 @@ export declare class ResidualAttentionBlock extends Module<
     nHead: number,
     options?: { crossAttention?: boolean; dtype?: FloatingDTypeName }
   )
-  forward (x: MLXArray, xa?: MLXArray | null, options?: WhisperAttentionOptions): MLXArray
+  forward (x: MLXArray, xa: MLXArray | null, options: WhisperAttentionOptions & { returnCrossAttentionWeights: true }): [MLXArray, MLXArray | null]
+  forward (x: MLXArray, xa?: MLXArray | null, options?: WhisperAttentionOptions): MLXArray | [MLXArray, MLXArray | null]
 }
 
 export declare class AudioEncoder extends Module<(x: MLXArray) => MLXArray> {
@@ -136,11 +140,15 @@ export declare class AudioEncoder extends Module<(x: MLXArray) => MLXArray> {
 
 export interface TextDecoderForwardOptions {
   cache?: WhisperDecoderCache | null
+  returnCrossAttentions?: boolean
 }
 
-export declare class TextDecoder extends Module<
-  (x: MLXArray, xa: MLXArray, options?: TextDecoderForwardOptions) => MLXArray
-> {
+export interface TextDecoderCrossAttentionResult {
+  logits: MLXArray
+  crossAttentions: MLXArray[]
+}
+
+export declare class TextDecoder extends Module {
   token_embedding: Embedding | QuantizedEmbedding
   positional_embedding: MLXArray
   blocks: ModuleList<ResidualAttentionBlock>
@@ -158,7 +166,8 @@ export declare class TextDecoder extends Module<
     nLayer: number,
     options?: { dtype?: FloatingDTypeName }
   )
-  forward (x: MLXArray, xa: MLXArray, options?: TextDecoderForwardOptions): MLXArray
+  forward (x: MLXArray, xa: MLXArray, options: TextDecoderForwardOptions & { returnCrossAttentions: true }): TextDecoderCrossAttentionResult
+  forward (x: MLXArray, xa: MLXArray, options?: TextDecoderForwardOptions): MLXArray | TextDecoderCrossAttentionResult
 }
 
 export interface WhisperInitOptions {
@@ -176,7 +185,8 @@ export declare class Whisper extends Module<(mel: MLXArray, tokens: MLXArray) =>
   constructor (config: WhisperConfigInput, options?: WhisperInitOptions)
   createCache (): WhisperDecoderCache
   encode (mel: MLXArray): MLXArray
-  decode (tokens: MLXArray, audioFeatures: MLXArray, options?: TextDecoderForwardOptions): MLXArray
+  decode (tokens: MLXArray, audioFeatures: MLXArray, options: TextDecoderForwardOptions & { returnCrossAttentions: true }): TextDecoderCrossAttentionResult
+  decode (tokens: MLXArray, audioFeatures: MLXArray, options?: TextDecoderForwardOptions): MLXArray | TextDecoderCrossAttentionResult
   forward (mel: MLXArray, tokens: MLXArray): MLXArray
 }
 
