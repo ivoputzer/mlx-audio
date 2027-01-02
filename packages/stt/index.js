@@ -40,6 +40,9 @@ export {
   MoonshineDecoder,
   Moonshine,
   loadMoonshine,
+  isAudioChunkStream,
+  streamSpeechWindowsFromChunks,
+  transcribeMoonshineStream,
   transcribeMoonshine
 } from './lib/moonshine.js'
 
@@ -63,10 +66,13 @@ export {
 } from './lib/format.js'
 
 export {
+  SttPipeline,
   loadModel,
+  loadSttModel,
   compressionRatio,
   detectLanguage,
-  transcribe
+  transcribe,
+  transcribeStream
 } from './lib/transcribe.js'
 
 export {

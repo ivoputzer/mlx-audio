@@ -156,6 +156,73 @@ describe('mlx-tts TtsPipeline, synthesizeStream, WAV/afplay Integration & Full C
     const viaPipeInst = await synthesize('Hello pipeline.', { modelInstance: pipe })
     assert.ok(viaPipeInst.audio.length > 0)
 
+    // await using TtsPipeline + AsyncIterable<string> & Iterable<string> streaming input + 1-chunk prefetch
+    {
+      await using asyncPipe = await loadTtsModel(tmpDir, { voice: 'af_heart' })
+      async function * llmDeltas () {
+        yield ''
+        yield 'First streamed '
+        yield 'sentence. Second clause! '
+        yield 'Trailing tail'
+      }
+      const deltaChunks = []
+      for await (const chunk of asyncPipe.stream(llmDeltas())) {
+        deltaChunks.push(chunk)
+      }
+      assert.equal(deltaChunks.length, 3)
+      assert.equal(deltaChunks[0].index, 0)
+      assert.equal(deltaChunks[1].index, 1)
+      assert.equal(deltaChunks[2].index, 2)
+
+      const syncIterChunks = []
+      for await (const chunk of synthesizeStream(['Hello sync. ', 'World!'], { modelInstance: asyncPipe })) {
+        syncIterChunks.push(chunk)
+      }
+      assert.equal(syncIterChunks.length, 2)
+    }
+
+    // Early break while 1-chunk prefetch is in-flight awaits prefetched GPU work before disposing owned model
+    let ttsBreakCount = 0
+    for await (const chunk of synthesizeStream('One sentence. Two sentence. Three sentence.', {
+      model: tmpDir
+    })) {
+      assert.equal(chunk.index, 0)
+      if (++ttsBreakCount === 1) break
+    }
+
+    // Invalid synthesizeStream inputs & NUL delta & mid-delta abort
+    await assert.rejects(
+      async () => {
+        for await (const _c of synthesizeStream(123, { modelInstance: pipe })) assert.fail(String(_c))
+      },
+      MLXError
+    )
+    await assert.rejects(
+      async () => {
+        for await (const chunk of synthesizeStream(['ok. ', 'bad\0delta'], { modelInstance: pipe })) {
+          assert.ok(chunk.audio.length > 0)
+        }
+      },
+      MLXError
+    )
+    const streamAbortCtrl = new AbortController()
+    async function * abortingTextStream () {
+      yield 'First sentence. '
+      streamAbortCtrl.abort()
+      yield 'Never spoken.'
+    }
+    await assert.rejects(
+      async () => {
+        for await (const chunk of synthesizeStream(abortingTextStream(), {
+          modelInstance: pipe,
+          signal: streamAbortCtrl.signal
+        })) {
+          assert.ok(chunk.audio.length > 0)
+        }
+      },
+      MLXError
+    )
+
     // Early break from auto-owned synthesizeStream disposes temporary model with 0 B leak
     let seen = 0
     for await (const chunk of synthesizeStream('One sentence. Two sentence.', { model: tmpDir })) {

@@ -732,6 +732,47 @@ describe('mlx-voice Full-Duplex VoiceSession, Streaming Sentence TTS, Barge-In &
         }
       }
 
+      // Verify await using / closeAsync() drains active turn cleanly + 1-clause GPU synthesis prefetch overlaps speaker playback
+      const timeline = []
+      let releaseFirstSpeaker
+      const firstSpeakerGate = new Promise(resolve => { releaseFirstSpeaker = resolve })
+      let firstSpeakerEnteredResolve
+      const firstSpeakerEntered = new Promise(resolve => { firstSpeakerEnteredResolve = resolve })
+
+      {
+        await using prefetchSession = createVoiceSession({
+          stt: async () => 'test prefetch',
+          tts: async function * (clause) {
+            timeline.push(`synth:${clause}`)
+            yield { text: clause, audio: new Float32Array(240).fill(0.1), sampleRate: 24000 }
+          },
+          speaker: async (_audio, { text, signal }) => {
+            timeline.push(`play-start:${text}`)
+            if (text.startsWith('First')) {
+              signal.addEventListener('abort', releaseFirstSpeaker, { once: true })
+              firstSpeakerEnteredResolve()
+              await firstSpeakerGate
+            }
+            timeline.push(`play-end:${text}`)
+          }
+        })
+
+        const sayPromise = prefetchSession.say('First sentence. Second sentence.')
+        await firstSpeakerEntered
+        // Allow microtask queue to run prefetched clause 2 synthesis BEFORE first clause finishes playing!
+        await new Promise(resolve => setImmediate(resolve))
+        assert.deepEqual(timeline.slice(0, 3), [
+          'synth:First sentence.',
+          'play-start:First sentence.',
+          'synth:Second sentence.'
+        ])
+        releaseFirstSpeaker()
+        const sayRes = await sayPromise
+        assert.equal(sayRes.interrupted, false)
+        assert.equal(await prefetchSession.closeAsync(), true)
+        assert.equal(await prefetchSession.closeAsync(), false)
+      }
+
       // 1. File input + --output-dir WAV writing + echo responder
       const fileCap = createCaptureIo()
       const fileCode = await runVoiceCli(

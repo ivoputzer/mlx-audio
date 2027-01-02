@@ -12,7 +12,8 @@ const EXAMPLES = [
   '02-vad-long-audio-chunker.js',
   '03-whisper-tiny-synthetic-e2e.js',
   '04-kokoro-tts-synthetic-e2e.js',
-  '05-duplex-voice-bargein-e2e.js'
+  '05-duplex-voice-bargein-e2e.js',
+  '06-es2026-streaming-stt-tts-e2e.js'
 ]
 
 describe('End-to-End Domain Examples Smoke Suite (0 B Unified Memory Leak)', () => {

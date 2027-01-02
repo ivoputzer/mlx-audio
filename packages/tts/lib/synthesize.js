@@ -6,6 +6,7 @@ import { playAudio, saveWav } from 'mlx-audio'
 
 const DEFAULT_TTS_MODEL = 'mlx-community/Kokoro-82M-bf16'
 const DEFAULT_TTS_VOICE = 'af_heart'
+const STREAM_CLAUSE_RE = /([.?!;…]+\s+|\n+)/
 const TTS_MODEL_REGISTRY = new Map()
 
 function isPlainObject (value) {
@@ -250,6 +251,14 @@ function defaultSplitText (text) {
   return pieces
 }
 
+function isTextIterable (value) {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    (typeof value[Symbol.asyncIterator] === 'function' || typeof value[Symbol.iterator] === 'function')
+  )
+}
+
 function formatVoiceLabel (voice) {
   if (typeof voice === 'string') return voice
   if (voice instanceof VoicePrompt) return voice.voice
@@ -333,6 +342,10 @@ export class TtsPipeline {
   [Symbol.dispose] () {
     this.dispose()
   }
+
+  async [Symbol.asyncDispose] () {
+    this.dispose()
+  }
 }
 
 export async function loadTtsModel (modelPathOrId = DEFAULT_TTS_MODEL, options = {}) {
@@ -350,8 +363,17 @@ export async function loadTtsModel (modelPathOrId = DEFAULT_TTS_MODEL, options =
   return new TtsPipeline(model, defaultVoice !== undefined ? { defaultVoice } : {})
 }
 
-export async function * synthesizeStream (text, options = {}) {
-  assertSafeString(text, 'synthesizeStream', 'text')
+export async function * synthesizeStream (input, options = {}) {
+  const isIterableInput = typeof input !== 'string'
+  if (!isIterableInput) {
+    assertSafeString(input, 'synthesizeStream', 'text')
+  } else if (!isTextIterable(input)) {
+    throw new MLXError(
+      ERR_CODES.INVALID_ARG,
+      'synthesizeStream() input must be a non-empty string or Iterable/AsyncIterable of strings'
+    )
+  }
+
   const opts = ensurePlainOptions(options, 'synthesizeStream')
   const speed = opts.speed === undefined
     ? 1.0
@@ -359,52 +381,114 @@ export async function * synthesizeStream (text, options = {}) {
   const seed = opts.seed === undefined ? 0 : opts.seed
   const signal = validateAbortSignal(opts.signal, 'synthesizeStream')
 
+  await using stack = new AsyncDisposableStack()
   const { model, ownsModel } = await resolveTtsInstance(opts, 'synthesizeStream')
+  if (ownsModel && typeof model.dispose === 'function') {
+    stack.defer(() => { model.dispose() })
+  }
   const voice = opts.voice === undefined ? (model.defaultVoice ?? DEFAULT_TTS_VOICE) : opts.voice
 
-  try {
-    const chunks = typeof model.splitText === 'function'
-      ? model.splitText(text, opts)
-      : defaultSplitText(text)
+  const splitReadyText = piece => (typeof model.splitText === 'function'
+    ? model.splitText(piece, opts)
+    : defaultSplitText(piece))
 
-    for (let i = 0; i < chunks.length; i++) {
+  const synthesizeSingleChunk = async (chunk, chunkIndex) => {
+    const chunkOpts = {
+      ...opts,
+      voice,
+      speed,
+      seed: seed + chunkIndex,
+      signal
+    }
+    let audio
+    let chunkPhonemes
+    if (typeof model.synthesizeChunk === 'function') {
+      const out = await model.synthesizeChunk(chunk, chunkOpts)
+      audio = out.audio
+      chunkPhonemes = out.phonemes ?? chunk.phonemes ?? ''
+    } else {
+      chunkPhonemes = chunk.phonemes ?? chunk.text
+      audio = await model.synthesizePhonemes(chunkPhonemes, chunkOpts)
+    }
+    if (signal?.aborted) {
+      throw new MLXError(ERR_CODES.IO, 'synthesizeStream() aborted')
+    }
+    return {
+      index: chunkIndex,
+      text: chunk.text,
+      phonemes: chunkPhonemes,
+      audio,
+      samples: audio,
+      sampleRate: model.sampleRate,
+      duration: audio.length / model.sampleRate
+    }
+  }
+
+  const readyQueue = []
+  let nextIndex = 0
+  let prefetched = null
+
+  const drainReadyQueue = async function * () {
+    while (readyQueue.length > 0 || prefetched !== null) {
+      const activePromise = prefetched !== null
+        ? prefetched
+        : synthesizeSingleChunk(readyQueue.shift(), nextIndex++)
+      prefetched = null
+      const currentResult = await activePromise
+      if (readyQueue.length > 0) {
+        prefetched = synthesizeSingleChunk(readyQueue.shift(), nextIndex++)
+        prefetched.catch(Boolean)
+      }
+      yield currentResult
+    }
+  }
+
+  try {
+    if (!isIterableInput) {
+      readyQueue.push(...splitReadyText(input))
+      yield * drainReadyQueue()
+      return
+    }
+
+    let carry = ''
+    for await (const delta of input) {
       if (signal?.aborted) {
         throw new MLXError(ERR_CODES.IO, 'synthesizeStream() aborted')
       }
-      const chunk = chunks[i]
-      const chunkOpts = {
-        ...opts,
-        voice,
-        speed,
-        seed: seed + i,
-        signal
+      if (typeof delta !== 'string' || delta.includes('\0')) {
+        throw new MLXError(
+          ERR_CODES.INVALID_ARG,
+          'synthesizeStream() iterable chunks must be strings without NUL bytes'
+        )
       }
-      let audio
-      let chunkPhonemes
-      if (typeof model.synthesizeChunk === 'function') {
-        const out = await model.synthesizeChunk(chunk, chunkOpts)
-        audio = out.audio
-        chunkPhonemes = out.phonemes ?? chunk.phonemes ?? ''
-      } else {
-        chunkPhonemes = chunk.phonemes ?? chunk.text
-        audio = await model.synthesizePhonemes(chunkPhonemes, chunkOpts)
+      if (delta.length === 0) continue
+      carry += delta
+
+      let match
+      while ((match = STREAM_CLAUSE_RE.exec(carry)) !== null) {
+        const splitEnd = match.index + match[0].length
+        const clause = carry.slice(0, splitEnd).trim()
+        carry = carry.slice(splitEnd)
+        if (clause.length > 0) {
+          readyQueue.push(...splitReadyText(clause))
+        }
       }
-      if (signal?.aborted) {
-        throw new MLXError(ERR_CODES.IO, 'synthesizeStream() aborted')
-      }
-      yield {
-        index: i,
-        text: chunk.text,
-        phonemes: chunkPhonemes,
-        audio,
-        samples: audio,
-        sampleRate: model.sampleRate,
-        duration: audio.length / model.sampleRate
+
+      if (readyQueue.length > 0) {
+        yield * drainReadyQueue()
       }
     }
+
+    const tail = carry.trim()
+    if (tail.length > 0) {
+      readyQueue.push(...splitReadyText(tail))
+    }
+    if (readyQueue.length > 0) {
+      yield * drainReadyQueue()
+    }
   } finally {
-    if (ownsModel && typeof model.dispose === 'function') {
-      model.dispose()
+    if (prefetched !== null) {
+      await prefetched.catch(Boolean)
     }
   }
 }

@@ -82,6 +82,7 @@ export declare class SileroVAD extends Module<(chunk: Float32Array | MLXArray) =
   predictBatch (samples: Float32Array, options?: SileroPredictBatchOptions): Float32Array
   dispose (): boolean
   [Symbol.dispose] (): void
+  [Symbol.asyncDispose] (): Promise<void>
 }
 
 export interface SanitizeSileroWeightsOptions {

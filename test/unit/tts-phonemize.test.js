@@ -293,6 +293,23 @@ describe('mlx-tts Kokoro 178-Symbol IPA Tokenizer, English G2P & Sentence Chunke
       'lˈɪvstɹˌim stbk'
     )
 
+    // Non-alphabetic technical lexicon keys escaped via RegExp.escape() ('C++', 'Node.js', 'MP3')
+    const escapedLexIpa = phonemize('Run C++ and Node.js with MP3!', {
+      lexicon: {
+        'C++': 'sˈi plˈʌs plˈʌs',
+        'Node.js': 'nˈoʊd ʤˈeɪˈɛs',
+        MP3: 'ˌɛmpˌiθɹˈi'
+      }
+    })
+    assert.ok(escapedLexIpa.includes('sˈi plˈʌs plˈʌs'))
+    assert.ok(escapedLexIpa.includes('nˈoʊd ʤˈeɪˈɛs'))
+    assert.ok(escapedLexIpa.includes('ˌɛmpˌiθɹˈi!'))
+    // Confirm '.' in 'Node.js' is escaped and does NOT match 'NodeXjs'
+    assert.equal(
+      phonemize('NodeXjs', { lexicon: { 'Node.js': 'nˈoʊd ʤˈeɪˈɛs' } }).includes('nˈoʊd ʤˈeɪˈɛs'),
+      false
+    )
+
     // Validation guards
     assert.throws(() => phonemize('hello', null), MLXError)
     assert.throws(() => phonemize('hello', { lexicon: 'bad' }), MLXError)

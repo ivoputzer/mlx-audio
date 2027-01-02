@@ -1050,8 +1050,24 @@ function phonemizeWord (word, customLex) {
 }
 
 const TOKEN_RE = /\/([^/\n]+)\/|[A-Za-z]+(?:'[A-Za-z]+)*|[;:,.!?¡¿—…"«»\u201C\u201D]/g
+const PLAIN_ALPHA_KEY_RE = /^[a-z]+(?:'[a-z]+)*$/
 const ATTACH_LEFT_PUNCT = new Set([';', ':', ',', '.', '!', '?', '…', '»', '\u201D'])
 const ATTACH_RIGHT_PUNCT = new Set(['¡', '¿', '«', '\u201C'])
+
+function applySpecialLexiconEntries (text, customLex) {
+  if (customLex === null) {
+    return text
+  }
+  const specialKeys = Object.keys(customLex)
+    .filter(k => k.length > 0 && !PLAIN_ALPHA_KEY_RE.test(k))
+    .sort((a, b) => b.length - a.length)
+  if (specialKeys.length === 0) {
+    return text
+  }
+  const escaped = specialKeys.map(k => RegExp.escape(k)).join('|')
+  const re = new RegExp(`(?<![A-Za-z0-9])(?:${escaped})(?![A-Za-z0-9])`, 'gi')
+  return text.replace(re, match => `/${customLex[match.toLowerCase()]}/`)
+}
 
 export function phonemize (text, options = {}) {
   assertValidText(text, 'phonemize')
@@ -1064,8 +1080,9 @@ export function phonemize (text, options = {}) {
   }
 
   const customLex = validateCustomLexicon(options.lexicon, 'phonemize')
+  const preLexed = applySpecialLexiconEntries(text, customLex)
   const shouldNormalize = options.normalize === undefined ? true : Boolean(options.normalize)
-  const normalized = shouldNormalize ? normalizeText(text) : text.trim()
+  const normalized = shouldNormalize ? normalizeText(preLexed) : preLexed.trim()
   if (normalized.length === 0) {
     return ''
   }

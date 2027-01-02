@@ -114,6 +114,7 @@ export type {
   VoicePromptInit,
   TtsVoiceSpec,
   TtsTextChunk,
+  TtsTextInput,
   TtsModelLike,
   TtsModelLoader,
   SynthesizeChunkMeta,

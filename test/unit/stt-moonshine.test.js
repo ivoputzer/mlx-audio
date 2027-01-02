@@ -712,7 +712,134 @@ describe('mlx-stt Moonshine Variable-Length RoPE STT & Unified Auto-Dispatch', (
         assert.ok(shortFallback.segments.length >= 1)
       }
 
-      // 2. Owned-model auto-load & auto-dispose path via both transcribe() and transcribeMoonshine()
+      // 2. Owned-model auto-load & auto-dispose path via transcribe(), transcribeMoonshine(), and streaming transcribeMoonshineStream()
+      {
+        await using asyncMoon = new Moonshine(tinyCfg)
+        assert.equal(asyncMoon.modelType, 'moonshine')
+      }
+      assert.equal(sttRoot.isAudioChunkStream(null), false)
+      assert.equal(sttRoot.isAudioChunkStream(new Float32Array(4)), false)
+      assert.equal(sttRoot.isAudioChunkStream(new Uint8Array(4)), false)
+      assert.equal(sttRoot.isAudioChunkStream(new ArrayBuffer(4)), false)
+      assert.equal(sttRoot.isAudioChunkStream(new Int16Array(4)), false)
+      assert.equal(sttRoot.isAudioChunkStream([new Float32Array(4)]), true)
+
+      // Streaming chunks (Float32Array + odd-split Uint8Array f32le + empty chunk + trailing flush + long >maxChunkSec split)
+      const speechA = makeSpeechLikeWaveform(0.35)
+      const speechABytes = new Uint8Array(speechA.buffer, speechA.byteOffset, speechA.byteLength)
+      async function * mixedMicStream () {
+        yield new Float32Array(0)
+        yield new Float32Array(2400)
+        yield speechABytes.subarray(0, 101) // unaligned byte split!
+        yield speechABytes.subarray(101)
+        yield new Float32Array(4800)
+        yield makeSpeechLikeWaveform(0.45) // active at EOF -> flushed by vad.flush() and split across maxChunkSec=0.25!
+      }
+      const streamedMoon = []
+      for await (const seg of sttRoot.transcribeMoonshineStream(mixedMicStream(), {
+        model: fp32Dir,
+        maxChunkSec: 0.25,
+        maxTokens: 2,
+        vadOptions: { minSpeechMs: 100, minSilenceMs: 150 }
+      })) {
+        streamedMoon.push(seg)
+      }
+      assert.ok(streamedMoon.length >= 2)
+      assert.ok(streamedMoon[0].text.includes('moon'))
+
+      // Early break from auto-loaded transcribeMoonshineStream disposes owned Moonshine cleanly (0 B leak)
+      let moonBreakCount = 0
+      for await (const seg of sttRoot.transcribeMoonshineStream(makeSpeechLikeWaveform(0.5), {
+        model: fp32Dir,
+        vad: false,
+        maxChunkSec: 0.2,
+        maxTokens: 2
+      })) {
+        assert.ok(seg.text.length > 0)
+        if (++moonBreakCount === 1) break
+      }
+
+      // Empty Float32Array on transcribeMoonshineStream returns 0 segments
+      const emptyMoonStream = []
+      for await (const seg of sttRoot.transcribeMoonshineStream(new Float32Array(0), { model: fp32Dir })) {
+        emptyMoonStream.push(seg)
+      }
+      assert.equal(emptyMoonStream.length, 0)
+
+      // Stream error & AbortSignal cancellation guards
+      await assert.rejects(
+        async () => {
+          for await (const _s of sttRoot.transcribeMoonshineStream(new Float32Array(100), null)) {
+            assert.fail(String(_s))
+          }
+        },
+        MLXError
+      )
+      await assert.rejects(
+        async () => {
+          for await (const _s of sttRoot.transcribeMoonshineStream(new Float32Array(100), { modelInstance: {} })) {
+            assert.fail(String(_s))
+          }
+        },
+        MLXError
+      )
+      await assert.rejects(
+        async () => {
+          for await (const _s of sttRoot.transcribeMoonshineStream(new Float32Array(100), { signal: 'bad' })) {
+            assert.fail(String(_s))
+          }
+        },
+        MLXError
+      )
+      const preAborted = new AbortController()
+      preAborted.abort()
+      await assert.rejects(
+        async () => {
+          for await (const _s of sttRoot.transcribeMoonshineStream(new Float32Array(100), { signal: preAborted.signal })) {
+            assert.fail(String(_s))
+          }
+        },
+        MLXError
+      )
+      await assert.rejects(
+        async () => {
+          for await (const _s of sttRoot.transcribeMoonshineStream(['bad-chunk'], { model: fp32Dir })) {
+            assert.fail(String(_s))
+          }
+        },
+        MLXError
+      )
+      // Mid-stream abort during chunk iteration & mid-decode abort during evalAsync
+      const midStreamCtrl = new AbortController()
+      async function * abortingStream () {
+        yield makeSpeechLikeWaveform(0.25)
+        midStreamCtrl.abort()
+        yield new Float32Array(4000)
+      }
+      await assert.rejects(
+        async () => {
+          for await (const _s of sttRoot.transcribeMoonshineStream(abortingStream(), {
+            model: fp32Dir,
+            signal: midStreamCtrl.signal
+          })) {
+            assert.fail(String(_s))
+          }
+        },
+        MLXError
+      )
+      {
+        using mAbort = await loadMoonshine(fp32Dir)
+        const evalAbortCtrl = new AbortController()
+        const p = transcribeMoonshine(makeSpeechLikeWaveform(0.35), {
+          modelInstance: mAbort,
+          vad: false,
+          maxTokens: 4,
+          signal: evalAbortCtrl.signal
+        })
+        setImmediate(() => evalAbortCtrl.abort())
+        await assert.rejects(() => p, MLXError)
+      }
+
       const ownedRes1 = await sttRoot.transcribe(makeSpeechLikeWaveform(0.45), { model: fp32Dir, vad: true, maxTokens: 2 })
       assert.ok(ownedRes1.text.length > 0)
       const ownedRes2 = await transcribeMoonshine(makeSpeechLikeWaveform(0.45), { model: q4Dir, vad: false, maxTokens: 2 })

@@ -55,7 +55,7 @@ function isAbortLikeError (err, signal) {
   if (signal.aborted) {
     return true
   }
-  if (!(err instanceof Error)) {
+  if (!Error.isError(err)) {
     return false
   }
   return err.name === 'AbortError' || /abort/i.test(String(err.message))
@@ -297,7 +297,8 @@ export class VoiceSession extends EventEmitter {
         const res = await transcribe(samples, {
           modelInstance: this.#sttSource,
           vad: false,
-          timestamps: false
+          timestamps: false,
+          signal
         })
         return res.text
       }
@@ -321,7 +322,8 @@ export class VoiceSession extends EventEmitter {
     const res = await transcribe(samples, {
       modelInstance: this.#loadedSttModel,
       vad: false,
-      timestamps: false
+      timestamps: false,
+      signal
     })
     return res.text
   }
@@ -402,14 +404,59 @@ export class VoiceSession extends EventEmitter {
     return payload
   }
 
-  async #speakClauses (turnId, clauses, ttsOptions, signal, collectedChunks) {
-    for (let i = 0; i < clauses.length; i++) {
-      const clause = clauses[i]
-      this.#setState('speaking')
-      for await (const step of this.#synthesizeClauseStream(clause, ttsOptions, signal)) {
-        const delivered = await this.#deliverAudioChunk(turnId, step, signal)
+  async * #iterateSynthesizedClauses (clauseSource, ttsOptions, signal) {
+    for await (const clause of clauseSource) {
+      if (signal.aborted) return
+      yield * this.#synthesizeClauseStream(clause, ttsOptions, signal)
+    }
+  }
+
+  async #speakClauses (turnId, clauseSource, ttsOptions, signal, collectedChunks) {
+    const iterator = this.#iterateSynthesizedClauses(clauseSource, ttsOptions, signal)[Symbol.asyncIterator]()
+    let nextPromise = null
+    try {
+      let current = await iterator.next()
+      while (!current.done) {
+        this.#setState('speaking')
+        nextPromise = iterator.next()
+        nextPromise.catch(Boolean)
+        const delivered = await this.#deliverAudioChunk(turnId, current.value, signal)
         collectedChunks.push(delivered)
-        if (signal.aborted) return
+        if (signal.aborted) break
+        const pending = nextPromise
+        nextPromise = null
+        current = await pending
+      }
+    } finally {
+      if (nextPromise !== null) {
+        await nextPromise.catch(Boolean)
+      }
+      await iterator.return()
+    }
+  }
+
+  async * #clausesFromTurnStream (turnId, turnReply, signal, acc) {
+    let pendingBuf = ''
+    for await (const rawDelta of turnReply) {
+      if (signal.aborted) {
+        break
+      }
+      const delta = String(rawDelta ?? '')
+      if (delta.length === 0) continue
+      acc.responseText += delta
+      pendingBuf += delta
+      this.emit('responsechunk', { turnId, delta })
+
+      const { clauses, remaining } = extractSpeakableClauses(pendingBuf, false)
+      pendingBuf = remaining
+      for (let i = 0; i < clauses.length; i++) {
+        yield clauses[i]
+      }
+    }
+    if (!signal.aborted) {
+      const { clauses } = extractSpeakableClauses(pendingBuf, true)
+      for (let i = 0; i < clauses.length; i++) {
+        yield clauses[i]
       }
     }
   }
@@ -515,30 +562,15 @@ export class VoiceSession extends EventEmitter {
           await this.#speakClauses(turnId, clauses, {}, signal, audioChunks)
         }
       } else if (isAsyncOrSyncIterable(turnReply)) {
-        let pendingBuf = ''
-        for await (const rawDelta of turnReply) {
-          if (signal.aborted) {
-            break
-          }
-          const delta = String(rawDelta ?? '')
-          if (delta.length === 0) continue
-          responseText += delta
-          pendingBuf += delta
-          this.emit('responsechunk', { turnId, delta })
-
-          const { clauses, remaining } = extractSpeakableClauses(pendingBuf, false)
-          pendingBuf = remaining
-          if (clauses.length > 0) {
-            await this.#speakClauses(turnId, clauses, {}, signal, audioChunks)
-          }
-        }
-        if (!signal.aborted) {
-          const { clauses } = extractSpeakableClauses(pendingBuf, true)
-          if (clauses.length > 0) {
-            await this.#speakClauses(turnId, clauses, {}, signal, audioChunks)
-          }
-        }
-        responseText = responseText.trim()
+        const streamAcc = { responseText: '' }
+        await this.#speakClauses(
+          turnId,
+          this.#clausesFromTurnStream(turnId, turnReply, signal, streamAcc),
+          {},
+          signal,
+          audioChunks
+        )
+        responseText = streamAcc.responseText.trim()
       }
 
       const interrupted = signal.aborted
@@ -700,8 +732,21 @@ export class VoiceSession extends EventEmitter {
     return this.close()
   }
 
+  async closeAsync () {
+    if (this.#disposed) {
+      return false
+    }
+    this.#abortActiveTurn('close')
+    await this.#turnChain
+    return this.close()
+  }
+
   [Symbol.dispose] () {
     this.close()
+  }
+
+  async [Symbol.asyncDispose] () {
+    await this.closeAsync()
   }
 }
 

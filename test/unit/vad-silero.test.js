@@ -155,7 +155,7 @@ describe('mlx-vad Stateful Neural SileroVAD, Safetensors Loader & Unified Pipeli
     assert.deepEqual(encOut.shape, [1, 2, 16])
   })
 
-  it('maintains stateful LSTM [h, c] & rolling context across Float32Array and 1D/2D MLXArray chunks with 0 B leak', () => {
+  it('maintains stateful LSTM [h, c] & rolling context across Float32Array and 1D/2D MLXArray chunks with 0 B leak', async () => {
     {
       using defModel = new SileroVAD()
       assert.equal(defModel.sampleRate, 16000)
@@ -220,6 +220,10 @@ describe('mlx-vad Stateful Neural SileroVAD, Safetensors Loader & Unified Pipeli
       assert.equal(model16.dispose(), true)
       assert.equal(model16.dispose(), false)
       assert.equal(model16.disposed, true)
+      {
+        await using asyncScoped = new SileroVAD(MINI_SILERO_16K)
+        assert.equal(asyncScoped.disposed, false)
+      }
       assert.throws(() => model16(arr1d), MLXError)
       assert.throws(() => model16.predict(winA), MLXError)
       assert.throws(() => model16.predictBatch(winA), MLXError)

@@ -105,4 +105,5 @@ export declare class VADStream {
   reset (): this
   dispose (): boolean
   [Symbol.dispose] (): void
+  [Symbol.asyncDispose] (): Promise<void>
 }

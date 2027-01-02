@@ -211,12 +211,12 @@ export class SileroLSTMCell extends Module {
 
     const projIh = new Conv1d(inputSize, 4 * hiddenSize, 1, { bias: true, dtype })
     const projHh = new Conv1d(hiddenSize, 4 * hiddenSize, 1, { bias: true, dtype })
-    this.weight_ih = tidy(() => squeeze(projIh.weight, 1))
-    this.weight_hh = tidy(() => squeeze(projHh.weight, 1))
-    this.bias_ih = tidy(() => projIh.bias.add(0))
-    this.bias_hh = tidy(() => projHh.bias.add(0))
-    projIh.dispose()
-    projHh.dispose()
+    using ih = projIh
+    using hh = projHh
+    this.weight_ih = tidy(() => squeeze(ih.weight, 1))
+    this.weight_hh = tidy(() => squeeze(hh.weight, 1))
+    this.bias_ih = tidy(() => ih.bias.add(0))
+    this.bias_hh = tidy(() => hh.bias.add(0))
 
     Object.defineProperties(this, {
       inputSize: { value: inputSize, enumerable: false },
@@ -452,6 +452,10 @@ export class SileroVAD extends Module {
   }
 
   [Symbol.dispose] () {
+    this.dispose()
+  }
+
+  async [Symbol.asyncDispose] () {
     this.dispose()
   }
 }

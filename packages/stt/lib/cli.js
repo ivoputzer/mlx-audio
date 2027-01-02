@@ -3,8 +3,8 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { MLXError } from 'mlx-core'
-import { formatTranscription } from './format.js'
-import { transcribe } from './transcribe.js'
+import { formatTimestamp, formatTranscription } from './format.js'
+import { transcribe, transcribeStream } from './transcribe.js'
 
 const { version: VERSION } = createRequire(import.meta.url)('../package.json')
 const DEFAULT_MODEL = 'mlx-community/whisper-large-v3-turbo'
@@ -24,6 +24,7 @@ Options:
       --no-vad                Disable mlx-vad pre-segmentation
       --no-timestamps         Disable timestamp token generation
       --word-timestamps       Compute cross-attention DTW word-level timestamps
+      --stream                Flush progressive segments to stdout as they decode
   -v, --version               Print version and exit
   -h, --help                  Show this help message and exit
 `
@@ -53,6 +54,7 @@ export async function runCli (argv = process.argv.slice(2), io = {}, config = {}
   const cliVersion = config.version ?? VERSION
   const defaultModel = config.defaultModel ?? DEFAULT_MODEL
   const transcribeFn = config.transcribeImpl ?? transcribe
+  const transcribeStreamFn = config.transcribeStreamImpl ?? transcribeStream
   const stdout = io.stdout ?? (msg => process.stdout.write(msg))
   const stderr = io.stderr ?? (msg => process.stderr.write(msg))
   const writeFile = io.writeFile ?? ((p, data) => fs.writeFile(p, data, 'utf8'))
@@ -73,6 +75,7 @@ export async function runCli (argv = process.argv.slice(2), io = {}, config = {}
         vad: { type: 'boolean', default: true },
         timestamps: { type: 'boolean', default: true },
         'word-timestamps': { type: 'boolean', default: false },
+        stream: { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h', default: false },
         version: { type: 'boolean', short: 'v', default: false }
       }
@@ -133,14 +136,56 @@ export async function runCli (argv = process.argv.slice(2), io = {}, config = {}
 
   try {
     const audioInput = useStdin ? await readStdinBytes(stdinSource) : rawInputArg
-    const res = await transcribeFn(audioInput, {
+    const sttOptions = {
       model: values.model ?? defaultModel,
       language: values.language ?? null,
       task: values.task ?? 'transcribe',
       vad: values.vad,
       timestamps: values.timestamps,
       wordTimestamps: values['word-timestamps']
-    })
+    }
+
+    if (values.stream) {
+      const segments = []
+      let emittedVttHeader = false
+      for await (const seg of transcribeStreamFn(audioInput, sttOptions)) {
+        segments.push(seg)
+        if (outputPath === undefined) {
+          if (format === 'txt') {
+            stdout(`${seg.text}\n`)
+          } else if (format === 'json') {
+            stdout(`${JSON.stringify(seg)}\n`)
+          } else if (format === 'srt') {
+            const startTs = formatTimestamp(seg.start, { separator: ',' })
+            const endTs = formatTimestamp(seg.end, { separator: ',' })
+            stdout(`${segments.length}\n${startTs} --> ${endTs}\n${seg.text.trim()}\n\n`)
+          } else {
+            if (!emittedVttHeader) {
+              stdout('WEBVTT\n\n')
+              emittedVttHeader = true
+            }
+            const startTs = formatTimestamp(seg.start, { separator: '.' })
+            const endTs = formatTimestamp(seg.end, { separator: '.' })
+            stdout(`${startTs} --> ${endTs}\n${seg.text.trim()}\n\n`)
+          }
+        }
+      }
+
+      if (outputPath !== undefined) {
+        const result = {
+          text: segments.map(s => s.text).join(' ').trim(),
+          language: values.language ?? 'en',
+          duration: segments.length > 0 ? segments[segments.length - 1].end : 0,
+          segments
+        }
+        await writeFile(path.resolve(outputPath), formatTranscription(result, format))
+      } else if (format === 'vtt' && !emittedVttHeader) {
+        stdout('WEBVTT\n')
+      }
+      return 0
+    }
+
+    const res = await transcribeFn(audioInput, sttOptions)
 
     const formatted = typeof res === 'string'
       ? res

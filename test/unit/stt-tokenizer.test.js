@@ -175,10 +175,21 @@ describe('mlx-stt Whisper byte-level BPE & timestamp tokenizer', () => {
     const t2 = tok.timestampToToken(2.5)
     assert.equal(tok.tokenToTimestamp(t1), 1.24)
 
-    // Unknown token ID & non-byte custom token character coverage
+    // Unknown token ID & non-byte custom token character + RegExp.escape custom addedTokens coverage
     baseVocab['Ω'] = 261
-    const tokExtra = new WhisperTokenizer({ vocab: baseVocab, config: { n_vocab: 600 } })
+    const tokExtra = new WhisperTokenizer({
+      vocab: baseVocab,
+      config: { n_vocab: 600 },
+      addedTokens: [
+        { id: 610, content: '[NOISE]', special: true },
+        { id: 611, content: '(C++)', special: true }
+      ]
+    })
     assert.equal(tokExtra.decode([999999, 261]), 'Ω')
+    const customSpecIds = tokExtra.encode('hi [NOISE] (C++)!', { allowSpecial: true })
+    assert.ok(customSpecIds.includes(610))
+    assert.ok(customSpecIds.includes(611))
+    assert.equal(tokExtra.decode(customSpecIds, { skipSpecialTokens: true }), 'hi  !')
 
     const tsSeq = [
       tok.sot,

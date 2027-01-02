@@ -438,8 +438,17 @@ export class WhisperTokenizer {
     this.#bpeRanks = bpeRanks
     this.#specialIds = specialIds
 
-    // Build special-token recognizer regex for `<|...|>` tags
-    this.#specialRegex = /<\|[a-z0-9.]+\|>/g
+    // Build special-token recognizer regex covering standard `<|...|>` tags plus arbitrary escaped `addedTokens`
+    const extraSpecials = Iterator.from(this.#specialIds)
+      .map(id => this.#idToToken.get(id))
+      .filter(tok => typeof tok === 'string' && tok.length > 0 && !/^<\|[a-z0-9.]+\|>$/.test(tok))
+      .toArray()
+      .sort((a, b) => b.length - a.length)
+      .map(tok => RegExp.escape(tok))
+    const pattern = extraSpecials.length > 0
+      ? `${extraSpecials.join('|')}|<\\|[a-z0-9.]+\\|>`
+      : '<\\|[a-z0-9.]+\\|>'
+    this.#specialRegex = new RegExp(pattern, 'g')
 
     this.eot = meta.eot
     this.sot = meta.sot

@@ -384,6 +384,17 @@ describe('mlx-stt Whisper mlx-nn architecture, cross-attention cache & weight lo
       }
 
       using loadedHf = await loadWhisper(dirHf)
+      {
+        await using asyncWhisper = new Whisper(MINI_CFG)
+        await using asyncCache = asyncWhisper.createCache()
+        assert.equal(asyncCache.offset, 0)
+      }
+      const whisperSubpath = await import('mlx-stt/whisper')
+      const emptyStreamSegs = []
+      for await (const seg of whisperSubpath.transcribeStream(new Float32Array(0), { modelInstance: loadedHf })) {
+        emptyStreamSegs.push(seg)
+      }
+      assert.equal(emptyStreamSegs.length, 0)
       using melHf = randomNormal([1, 16, 16])
       using tokHf = array([[1, 2]], { dtype: 'int32' })
       using outRefHf = hfRef(melHf, tokHf)

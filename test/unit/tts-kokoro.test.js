@@ -627,6 +627,29 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
         assert.equal(pathOnlyVoice.ndim, 3)
         await assert.rejects(() => freshCacheModel.getVoice('af_heart', null), MLXError)
 
+        // Symbol.asyncDispose & AbortSignal cancellation on KokoroModel.synthesizePhonemes
+        {
+          await using asyncKokoro = new KokoroModel(MINI_KOKORO_CFG)
+          assert.equal(asyncKokoro.disposed, false)
+        }
+        await assert.rejects(
+          () => freshCacheModel.synthesizePhonemes('hˈaɪ', { voice: 'af_heart', signal: 'bad' }),
+          MLXError
+        )
+        const preAbortedKokoro = new AbortController()
+        preAbortedKokoro.abort()
+        await assert.rejects(
+          () => freshCacheModel.synthesizePhonemes('hˈaɪ', { voice: 'af_heart', signal: preAbortedKokoro.signal }),
+          MLXError
+        )
+        const midAbortedKokoro = new AbortController()
+        const midSynthPromise = freshCacheModel.synthesizePhonemes('həlˈoʊ wˈɜɹld', {
+          voice: 'af_heart',
+          signal: midAbortedKokoro.signal
+        })
+        midAbortedKokoro.abort()
+        await assert.rejects(() => midSynthPromise, MLXError)
+
         using rawStyleTensor = array(new Float32Array(64).fill(0.3), [64])
         const resEmptyIpa = await synthesize('@@@', {
           modelInstance: loaded,

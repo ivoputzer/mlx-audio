@@ -11,7 +11,9 @@ export {
   formatVtt,
   formatJson,
   formatTranscription,
+  SttPipeline,
   loadModel,
+  loadSttModel,
   transcribe,
   runCli
 } from 'mlx-stt'

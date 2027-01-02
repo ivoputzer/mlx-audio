@@ -15,6 +15,7 @@ import {
   cos,
   cumsum,
   div,
+  evalAsync,
   exp,
   expandDims,
   eye,
@@ -1568,6 +1569,15 @@ export class KokoroModel extends Module {
       : assertPositiveFinite(opts.speed, 'KokoroModel.synthesizePhonemes', 'speed')
     const seed = opts.seed === undefined ? 0 : opts.seed
     const voiceInput = opts.voice === undefined ? DEFAULT_KOKORO_VOICE : opts.voice
+    const signal = opts.signal === undefined || opts.signal === null ? null : opts.signal
+    if (signal !== null) {
+      if (typeof signal.aborted !== 'boolean' || typeof signal.addEventListener !== 'function') {
+        throw new MLXError(ERR_CODES.INVALID_ARG, 'KokoroModel.synthesizePhonemes() signal must be an AbortSignal')
+      }
+      if (signal.aborted) {
+        throw new MLXError(ERR_CODES.IO, 'KokoroModel.synthesizePhonemes() aborted')
+      }
+    }
 
     const adaptedPhonemes = (this.config.vocab !== null && !Object.hasOwn(this.config.vocab, 'B'))
       ? phonemeStr
@@ -1594,6 +1604,14 @@ export class KokoroModel extends Module {
         const refStyle = this.selectStyleVector(voicePack, phonemeCount)
         return this.forwardFromIds(tokenIds, refStyle, { speed, seed })
       })
+      try {
+        await evalAsync(pcm, signal !== null ? { signal } : {})
+      } catch (err) {
+        if (signal?.aborted || err?.name === 'AbortError') {
+          throw new MLXError(ERR_CODES.IO, 'KokoroModel.synthesizePhonemes() aborted', { cause: err })
+        }
+        throw err
+      }
       return pcm.toFloat32Array()
     } finally {
       if (isTransientVoice) {
@@ -1614,6 +1632,10 @@ export class KokoroModel extends Module {
     }
     this._voiceCache.clear()
     return super.dispose()
+  }
+
+  async [Symbol.asyncDispose] () {
+    this.dispose()
   }
 }
 

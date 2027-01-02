@@ -6,6 +6,7 @@ import {
   add,
   array,
   contiguous,
+  evalAsync,
   expandDims,
   isMLXArray,
   keep,
@@ -20,7 +21,7 @@ import {
 } from 'mlx-core'
 import { fastScaledDotProductAttention, gelu, silu, tanh } from 'mlx-core/fast'
 import { loadAudio, rmsDb } from 'mlx-audio'
-import { chunkAudioForStt } from 'mlx-vad'
+import { VADStream, chunkAudioForStt } from 'mlx-vad'
 import {
   Conv1d,
   Embedding,
@@ -1257,6 +1258,10 @@ export class Moonshine extends Module {
       return this.decoder(tokens, xa)
     })
   }
+
+  async [Symbol.asyncDispose] () {
+    this.dispose()
+  }
 }
 
 export async function loadMoonshine (repoOrPath, options = {}) {
@@ -1340,7 +1345,140 @@ function greedyNextTokenAndLogprob (logits, bosTokenId) {
   return { tokenId: bestId, logProb: -Math.log(sumExp) }
 }
 
-function decodeMoonshineWindow (model, samples, tokenizer, { maxTokens, maxTokensPerSec }) {
+function validateOptionalSignal (signal, fnName) {
+  if (signal === undefined || signal === null) {
+    return null
+  }
+  if (typeof signal !== 'object' || typeof signal.aborted !== 'boolean' || typeof signal.addEventListener !== 'function') {
+    throw new MLXError(ERR_CODES.INVALID_ARG, `${fnName}() signal must be an AbortSignal`)
+  }
+  if (signal.aborted) {
+    throw new MLXError(ERR_CODES.IO, `${fnName}() aborted`)
+  }
+  return signal
+}
+
+async function evalLogitsToFloat32 (logitsTensor, signal, fnName) {
+  try {
+    await evalAsync(logitsTensor, signal !== null ? { signal } : {})
+    return logitsTensor.toFloat32Array()
+  } catch (err) {
+    if (signal?.aborted || err?.name === 'AbortError') {
+      throw new MLXError(ERR_CODES.IO, `${fnName}() aborted`, { cause: err })
+    }
+    throw err
+  }
+}
+
+export function isAudioChunkStream (input) {
+  if (
+    input === null ||
+    typeof input !== 'object' ||
+    input instanceof Float32Array ||
+    input instanceof Uint8Array ||
+    input instanceof ArrayBuffer ||
+    ArrayBuffer.isView(input)
+  ) {
+    return false
+  }
+  return (
+    typeof input[Symbol.asyncIterator] === 'function' ||
+    typeof input[Symbol.iterator] === 'function'
+  )
+}
+
+export async function * streamSpeechWindowsFromChunks (chunkIterable, sampleRate, vadOpts, maxChunkSec, signal, fnName) {
+  const maxChunkSamples = Math.max(MIN_MOONSHINE_SAMPLES, Math.round(maxChunkSec * sampleRate))
+  using vad = new VADStream({ ...vadOpts, sampleRate })
+  const pcmChunks = []
+  let baseSample = 0
+  let totalSamples = 0
+  let carryBytes = new Uint8Array(0)
+
+  const sliceSpan = (startSample, endSample) => {
+    const s = Math.max(baseSample, startSample)
+    const e = Math.min(totalSamples, Math.max(s, endSample))
+    const out = new Float32Array(e - s)
+    let cursor = baseSample
+    let writePos = 0
+    for (let i = 0; i < pcmChunks.length; i++) {
+      const buf = pcmChunks[i]
+      const bStart = cursor
+      cursor += buf.length
+      const subStart = Math.min(buf.length, Math.max(0, s - bStart))
+      const subEnd = Math.max(subStart, Math.min(buf.length, e - bStart))
+      const view = buf.subarray(subStart, subEnd)
+      out.set(view, writePos)
+      writePos += view.length
+    }
+    return out
+  }
+
+  const pruneBefore = target => {
+    while (pcmChunks.length > 0 && baseSample + pcmChunks[0].length <= target) {
+      baseSample += pcmChunks[0].length
+      pcmChunks.shift()
+    }
+  }
+
+  const emitSegmentWindows = function * (seg) {
+    for (let pos = seg.startSample; pos < seg.endSample; pos += maxChunkSamples) {
+      const end = Math.min(seg.endSample, pos + maxChunkSamples)
+      yield {
+        samples: sliceSpan(pos, end),
+        startSec: pos / sampleRate,
+        durationSec: (end - pos) / sampleRate
+      }
+    }
+    pruneBefore(seg.endSample)
+  }
+
+  for await (const rawChunk of chunkIterable) {
+    if (signal?.aborted) {
+      throw new MLXError(ERR_CODES.IO, `${fnName}() aborted`)
+    }
+    let pcm
+    if (rawChunk instanceof Float32Array) {
+      pcm = rawChunk
+    } else if (rawChunk instanceof Uint8Array || ArrayBuffer.isView(rawChunk)) {
+      const u8 = new Uint8Array(rawChunk.buffer, rawChunk.byteOffset, rawChunk.byteLength)
+      const merged = new Uint8Array(carryBytes.length + u8.length)
+      merged.set(carryBytes, 0)
+      merged.set(u8, carryBytes.length)
+      const usable = merged.length - (merged.length % 4)
+      carryBytes = merged.slice(usable)
+      const count = usable / 4
+      const dv = new DataView(merged.buffer, merged.byteOffset, usable)
+      pcm = new Float32Array(count)
+      for (let i = 0; i < count; i++) {
+        pcm[i] = dv.getFloat32(i * 4, true)
+      }
+    } else {
+      throw new MLXError(
+        ERR_CODES.INVALID_ARG,
+        `${fnName}() stream chunks must be Float32Array or Uint8Array`
+      )
+    }
+
+    if (pcm.length === 0) continue
+    pcmChunks.push(new Float32Array(pcm))
+    totalSamples += pcm.length
+    const segs = vad.process(pcm)
+    for (let i = 0; i < segs.length; i++) {
+      yield * emitSegmentWindows(segs[i])
+    }
+    if (!vad.isSpeaking) {
+      pruneBefore(Math.max(0, totalSamples - sampleRate * 2))
+    }
+  }
+
+  const tailSegs = vad.flush()
+  for (let i = 0; i < tailSegs.length; i++) {
+    yield * emitSegmentWindows(tailSegs[i])
+  }
+}
+
+async function decodeMoonshineWindow (model, samples, tokenizer, { maxTokens, maxTokensPerSec, signal }) {
   const durationSec = samples.length / MOONSHINE_SAMPLE_RATE
   const ratioCap = Math.max(4, Math.ceil(durationSec * maxTokensPerSec))
   const hardCap = model.config.max_position_embeddings - 1
@@ -1349,10 +1487,14 @@ function decodeMoonshineWindow (model, samples, tokenizer, { maxTokens, maxToken
   using xa = model.encode(samples)
   using cache = model.createCache()
 
-  let stepLogits = tidy(() => {
-    const bosTensor = array([[tokenizer.bosTokenId]], { dtype: 'int32' })
-    return model.decode(bosTensor, xa, { cache }).toFloat32Array()
-  })
+  let stepLogits
+  {
+    using prefillOut = tidy(() => {
+      const bosTensor = array([[tokenizer.bosTokenId]], { dtype: 'int32' })
+      return model.decode(bosTensor, xa, { cache })
+    })
+    stepLogits = await evalLogitsToFloat32(prefillOut, signal, 'transcribeMoonshine')
+  }
 
   const generated = []
   let sumLogprob = 0
@@ -1366,10 +1508,11 @@ function decodeMoonshineWindow (model, samples, tokenizer, { maxTokens, maxToken
     sumLogprob += logProb
 
     if (step + 1 < budget) {
-      stepLogits = tidy(() => {
+      using nextOut = tidy(() => {
         const nextTok = array([[tokenId]], { dtype: 'int32' })
-        return model.decode(nextTok, xa, { cache }).toFloat32Array()
+        return model.decode(nextTok, xa, { cache })
       })
+      stepLogits = await evalLogitsToFloat32(nextOut, signal, 'transcribeMoonshine')
     }
   }
 
@@ -1377,6 +1520,143 @@ function decodeMoonshineWindow (model, samples, tokenizer, { maxTokens, maxToken
   const avgLogprob = generated.length > 0 ? (sumLogprob / generated.length) : -Infinity
   return { tokens: generated, text, avgLogprob }
 }
+
+export async function * transcribeMoonshineStream (audioOrIterable, options = {}) {
+  if (!isPlainObject(options)) {
+    throw new MLXError(ERR_CODES.INVALID_ARG, 'transcribeMoonshineStream() options must be a plain object')
+  }
+
+  const signal = validateOptionalSignal(options.signal, 'transcribeMoonshineStream')
+  const maxTokens = options.maxTokens === undefined
+    ? 256
+    : assertPositiveInt(options.maxTokens, 'transcribeMoonshineStream', 'maxTokens')
+  const useVad = options.vad === undefined ? true : Boolean(options.vad)
+
+  const providedInstance = options.modelInstance === undefined || options.modelInstance === null
+    ? null
+    : options.modelInstance
+  if (providedInstance !== null && !(providedInstance instanceof Moonshine)) {
+    throw new MLXError(ERR_CODES.INVALID_ARG, 'transcribeMoonshineStream() modelInstance must be a Moonshine instance')
+  }
+
+  const isStreamInput = isAudioChunkStream(audioOrIterable)
+  let audio = null
+  if (!isStreamInput) {
+    const loadAudioOpts = { sampleRate: MOONSHINE_SAMPLE_RATE, mono: true }
+    if (signal !== null) loadAudioOpts.signal = signal
+    if (options.execFileImpl !== undefined) {
+      loadAudioOpts.execFileImpl = options.execFileImpl
+    }
+    audio = await loadAudio(audioOrIterable, loadAudioOpts)
+  }
+
+  await using stack = new AsyncDisposableStack()
+  const modelRepoOrPath = options.model === undefined ? DEFAULT_MOONSHINE_MODEL : options.model
+  const model = providedInstance === null
+    ? stack.use(await loadMoonshine(modelRepoOrPath, options.loadOptions ?? {}))
+    : providedInstance
+
+  const maxTokensPerSec = options.maxTokensPerSec ?? model.config.max_tokens_per_second
+  if (typeof maxTokensPerSec !== 'number' || !Number.isFinite(maxTokensPerSec) || maxTokensPerSec <= 0) {
+    throw new MLXError(ERR_CODES.INVALID_ARG, 'transcribeMoonshine() maxTokensPerSec must be > 0')
+  }
+
+  const maxChunkSec = options.maxChunkSec ?? 30
+  const vadOpts = isPlainObject(options.vadOptions) ? options.vadOptions : {}
+  const tokenizer = model.tokenizer
+  let segId = 0
+
+  if (isStreamInput) {
+    for await (const win of streamSpeechWindowsFromChunks(
+      audioOrIterable,
+      MOONSHINE_SAMPLE_RATE,
+      vadOpts,
+      maxChunkSec,
+      signal,
+      'transcribeMoonshineStream'
+    )) {
+      const decoded = await decodeMoonshineWindow(model, win.samples, tokenizer, {
+        maxTokens,
+        maxTokensPerSec,
+        signal
+      })
+      if (decoded.text.length > 0) {
+        yield {
+          id: segId++,
+          start: Math.round(win.startSec * 1000) / 1000,
+          end: Math.round((win.startSec + win.durationSec) * 1000) / 1000,
+          text: decoded.text,
+          tokens: decoded.tokens,
+          avgLogprob: decoded.avgLogprob,
+          noSpeechProb: 0
+        }
+      }
+    }
+    return
+  }
+
+  if (audio.samples.length === 0) {
+    return
+  }
+
+  const windowMaxSamples = Math.max(MIN_MOONSHINE_SAMPLES, Math.round(maxChunkSec * MOONSHINE_SAMPLE_RATE))
+  let windows
+  if (useVad) {
+    const chunks = chunkAudioForStt(audio.samples, {
+      ...vadOpts,
+      sampleRate: MOONSHINE_SAMPLE_RATE,
+      maxChunkSec,
+      minChunkSec: Math.min(1.0, maxChunkSec * 0.5)
+    })
+    if (chunks.length > 0) {
+      windows = chunks.map(c => ({
+        samples: c.samples,
+        startSec: c.startSec,
+        durationSec: c.durationSec
+      }))
+    } else if (audio.samples.length <= windowMaxSamples && rmsDb(audio.samples) > -55) {
+      windows = [{
+        samples: audio.samples,
+        startSec: 0,
+        durationSec: audio.samples.length / MOONSHINE_SAMPLE_RATE
+      }]
+    } else {
+      windows = []
+    }
+  } else {
+    windows = []
+    for (let offset = 0; offset < audio.samples.length; offset += windowMaxSamples) {
+      const sliceEnd = Math.min(audio.samples.length, offset + windowMaxSamples)
+      windows.push({
+        samples: audio.samples.subarray(offset, sliceEnd),
+        startSec: offset / MOONSHINE_SAMPLE_RATE,
+        durationSec: (sliceEnd - offset) / MOONSHINE_SAMPLE_RATE
+      })
+    }
+  }
+
+  for (let i = 0; i < windows.length; i++) {
+    const win = windows[i]
+    const decoded = await decodeMoonshineWindow(model, win.samples, tokenizer, {
+      maxTokens,
+      maxTokensPerSec,
+      signal
+    })
+    if (decoded.text.length > 0) {
+      yield {
+        id: segId++,
+        start: Math.round(win.startSec * 1000) / 1000,
+        end: Math.round((win.startSec + win.durationSec) * 1000) / 1000,
+        text: decoded.text,
+        tokens: decoded.tokens,
+        avgLogprob: decoded.avgLogprob,
+        noSpeechProb: 0
+      }
+    }
+  }
+}
+
+export { transcribeMoonshineStream as transcribeStream }
 
 export async function transcribeMoonshine (audioOrPath, options = {}) {
   if (!isPlainObject(options)) {
@@ -1391,10 +1671,12 @@ export async function transcribeMoonshine (audioOrPath, options = {}) {
     )
   }
 
-  const maxTokens = options.maxTokens === undefined
-    ? 256
-    : assertPositiveInt(options.maxTokens, 'transcribeMoonshine', 'maxTokens')
-  const useVad = options.vad === undefined ? true : Boolean(options.vad)
+  const signal = validateOptionalSignal(options.signal, 'transcribeMoonshine')
+  const loadAudioOpts = { sampleRate: MOONSHINE_SAMPLE_RATE, mono: true }
+  if (signal !== null) loadAudioOpts.signal = signal
+  if (options.execFileImpl !== undefined) {
+    loadAudioOpts.execFileImpl = options.execFileImpl
+  }
 
   const providedInstance = options.modelInstance === undefined || options.modelInstance === null
     ? null
@@ -1402,107 +1684,29 @@ export async function transcribeMoonshine (audioOrPath, options = {}) {
   if (providedInstance !== null && !(providedInstance instanceof Moonshine)) {
     throw new MLXError(ERR_CODES.INVALID_ARG, 'transcribeMoonshine() modelInstance must be a Moonshine instance')
   }
+  const maxTokens = options.maxTokens === undefined
+    ? 256
+    : assertPositiveInt(options.maxTokens, 'transcribeMoonshine', 'maxTokens')
 
-  const loadAudioOpts = { sampleRate: MOONSHINE_SAMPLE_RATE, mono: true }
-  if (options.execFileImpl !== undefined) {
-    loadAudioOpts.execFileImpl = options.execFileImpl
-  }
   const audio = await loadAudio(audioOrPath, loadAudioOpts)
+  const language = typeof options.language === 'string' && options.language.length > 0
+    ? options.language.toLowerCase()
+    : 'en'
 
-  const modelRepoOrPath = options.model === undefined ? DEFAULT_MOONSHINE_MODEL : options.model
-  const ownsModel = providedInstance === null
-  const model = ownsModel ? await loadMoonshine(modelRepoOrPath, options.loadOptions ?? {}) : providedInstance
-
-  try {
-    const language = typeof options.language === 'string' && options.language.length > 0
-      ? options.language.toLowerCase()
-      : 'en'
-
-    if (audio.samples.length === 0) {
-      const emptyResult = {
-        text: '',
-        language,
-        duration: 0,
-        segments: []
-      }
-      return format !== null ? formatTranscription(emptyResult, format) : emptyResult
-    }
-
-    const maxTokensPerSec = options.maxTokensPerSec ?? model.config.max_tokens_per_second
-    if (typeof maxTokensPerSec !== 'number' || !Number.isFinite(maxTokensPerSec) || maxTokensPerSec <= 0) {
-      throw new MLXError(ERR_CODES.INVALID_ARG, 'transcribeMoonshine() maxTokensPerSec must be > 0')
-    }
-
-    const maxChunkSec = options.maxChunkSec ?? 30
-    const windowMaxSamples = Math.max(MIN_MOONSHINE_SAMPLES, Math.round(maxChunkSec * MOONSHINE_SAMPLE_RATE))
-
-    let windows
-    if (useVad) {
-      const vadOpts = isPlainObject(options.vadOptions) ? options.vadOptions : {}
-      const chunks = chunkAudioForStt(audio.samples, {
-        ...vadOpts,
-        sampleRate: MOONSHINE_SAMPLE_RATE,
-        maxChunkSec,
-        minChunkSec: Math.min(1.0, maxChunkSec * 0.5)
-      })
-      if (chunks.length > 0) {
-        windows = chunks.map(c => ({
-          samples: c.samples,
-          startSec: c.startSec,
-          durationSec: c.durationSec
-        }))
-      } else if (audio.samples.length <= windowMaxSamples && rmsDb(audio.samples) > -55) {
-        windows = [{
-          samples: audio.samples,
-          startSec: 0,
-          durationSec: audio.samples.length / MOONSHINE_SAMPLE_RATE
-        }]
-      } else {
-        windows = []
-      }
-    } else {
-      windows = []
-      for (let offset = 0; offset < audio.samples.length; offset += windowMaxSamples) {
-        const sliceEnd = Math.min(audio.samples.length, offset + windowMaxSamples)
-        windows.push({
-          samples: audio.samples.subarray(offset, sliceEnd),
-          startSec: offset / MOONSHINE_SAMPLE_RATE,
-          durationSec: (sliceEnd - offset) / MOONSHINE_SAMPLE_RATE
-        })
-      }
-    }
-
-    const tokenizer = model.tokenizer
-    const allSegments = []
-    for (let i = 0; i < windows.length; i++) {
-      const win = windows[i]
-      const decoded = decodeMoonshineWindow(model, win.samples, tokenizer, {
-        maxTokens,
-        maxTokensPerSec
-      })
-      if (decoded.text.length > 0) {
-        allSegments.push({
-          id: allSegments.length,
-          start: Math.round(win.startSec * 1000) / 1000,
-          end: Math.round((win.startSec + win.durationSec) * 1000) / 1000,
-          text: decoded.text,
-          tokens: decoded.tokens,
-          avgLogprob: decoded.avgLogprob,
-          noSpeechProb: 0
-        })
-      }
-    }
-
-    const result = {
-      text: allSegments.map(s => s.text).join(' ').trim(),
-      language,
-      duration: audio.duration,
-      segments: allSegments
-    }
-    return format !== null ? formatTranscription(result, format) : result
-  } finally {
-    if (ownsModel) {
-      model.dispose()
-    }
+  const allSegments = []
+  for await (const seg of transcribeMoonshineStream(audio.samples, {
+    ...options,
+    maxTokens,
+    signal
+  })) {
+    allSegments.push(seg)
   }
+
+  const result = {
+    text: allSegments.map(s => s.text).join(' ').trim(),
+    language,
+    duration: audio.duration,
+    segments: allSegments
+  }
+  return format !== null ? formatTranscription(result, format) : result
 }

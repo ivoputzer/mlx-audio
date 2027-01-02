@@ -178,8 +178,10 @@ export declare class VoiceSession extends EventEmitter {
   waitForIdle (): Promise<void>
   flush (): Promise<SpeechSegment[]>
   close (): boolean
+  closeAsync (): Promise<boolean>
   dispose (): boolean
   [Symbol.dispose] (): void
+  [Symbol.asyncDispose] (): Promise<void>
 }
 
 export declare function createVoiceSession (options?: VoiceSessionOptions): VoiceSession

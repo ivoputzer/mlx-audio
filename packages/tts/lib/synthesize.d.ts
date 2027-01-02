@@ -43,6 +43,8 @@ export interface TtsTextChunk {
   phonemes?: string
 }
 
+export type TtsTextInput = string | Iterable<string> | AsyncIterable<string>
+
 export interface TtsModelLike {
   readonly sampleRate: number
   readonly defaultVoice?: string
@@ -145,11 +147,12 @@ export declare class TtsPipeline<M extends TtsModelLike = TtsModelLike> {
   encodeVoicePrompt (voiceOrOptions?: unknown, options?: Record<string, unknown>): Promise<VoicePrompt>
   synthesize (text: string, options?: Omit<SynthesizeOptions, 'model' | 'modelInstance'>): Promise<SynthesizeResult>
   stream (
-    text: string,
+    input: TtsTextInput,
     options?: Omit<SynthesizeOptions, 'model' | 'modelInstance' | 'outputPath' | 'play'>
   ): AsyncGenerator<SynthesizeStreamChunk, void, unknown>
   dispose (): boolean
   [Symbol.dispose] (): void
+  [Symbol.asyncDispose] (): Promise<void>
 }
 
 export declare function loadTtsModel (
@@ -158,7 +161,7 @@ export declare function loadTtsModel (
 ): Promise<TtsPipeline>
 
 export declare function synthesizeStream (
-  text: string,
+  input: TtsTextInput,
   options?: SynthesizeOptions
 ): AsyncGenerator<SynthesizeStreamChunk, void, unknown>
 

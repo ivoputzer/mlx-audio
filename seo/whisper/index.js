@@ -37,9 +37,12 @@ export {
   formatVtt,
   formatJson,
   formatTranscription,
+  SttPipeline,
   loadModel,
+  loadSttModel,
   compressionRatio,
   detectLanguage,
   transcribe,
+  transcribeStream,
   runCli
 } from 'mlx-stt'

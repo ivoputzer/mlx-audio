@@ -211,6 +211,7 @@ export interface SynthesizePhonemesOptions extends KokoroForwardOptions {
   voice?: VoiceInput
   voiceDir?: string | null
   voicePath?: string | null
+  signal?: AbortSignal | null
 }
 
 export declare class KokoroModel extends Module<(inputIds: MLXArray, refStyle: MLXArray, options?: KokoroForwardOptions) => MLXArray> {
@@ -243,6 +244,7 @@ export declare class KokoroModel extends Module<(inputIds: MLXArray, refStyle: M
   synthesizePhonemes (phonemeStr: string, options?: SynthesizePhonemesOptions): Promise<Float32Array>
   dispose (): boolean
   [Symbol.dispose] (): void
+  [Symbol.asyncDispose] (): Promise<void>
 }
 
 export interface LoadKokoroOptions {
@@ -280,6 +282,7 @@ export type {
   VoicePromptInit,
   TtsVoiceSpec,
   TtsTextChunk,
+  TtsTextInput,
   TtsModelLike,
   TtsModelLoader,
   SynthesizeChunkMeta,
