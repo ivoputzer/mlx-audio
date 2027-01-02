@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "description": "Drop-in Apple Silicon neural /usr/bin/say text-to-speech CLI and library for Node.js, powered by mlx-tts, mlx-nn, and mlx-core.",
   "license": "MIT",
-  "author": "Ivo von Putzer Reibegg",
+  "author": "Ivo von Putzer Reibegg <ivo.putzer@gmail.com> (https://github.com/ivoputzer)",
   "type": "module",
   "main": "./index.js",
   "types": "./index.d.ts",

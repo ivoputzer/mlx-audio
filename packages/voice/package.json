@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "description": "Apple Silicon full-duplex voice activity (spectral & Silero), Moonshine/Whisper speech-to-text, and Kokoro neural text-to-speech session engine with barge-in and CLI for Node.js.",
   "license": "MIT",
-  "author": "Ivo von Putzer Reibegg",
+  "author": "Ivo von Putzer Reibegg <ivo.putzer@gmail.com> (https://github.com/ivoputzer)",
   "type": "module",
   "main": "./index.js",
   "types": "./index.d.ts",

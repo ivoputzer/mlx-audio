@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "description": "Apple Silicon speech-to-text engine (Whisper & Moonshine, FP16/8-bit/4-bit quantized), tokenizers, subtitle formatters, and CLI built on mlx-core and mlx-nn.",
   "license": "MIT",
-  "author": "Ivo von Putzer Reibegg",
+  "author": "Ivo von Putzer Reibegg <ivo.putzer@gmail.com> (https://github.com/ivoputzer)",
   "type": "module",
   "main": "./index.js",
   "types": "./index.d.ts",

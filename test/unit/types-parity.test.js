@@ -1,13 +1,23 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import {
+  CANONICAL_AUTHOR,
+  checkWorkspaceSync,
+  syncWorkspaceVersion,
+  topologicalSortWorkspaces
+} from '../../scripts/version.js'
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '../..')
 const ROOT_PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+const SEMVER_RANGE_RE = /^\^?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
 const WORKSPACES = [
   {
@@ -131,10 +141,10 @@ const WORKSPACES = [
 
 const INTERNAL_WORKSPACE_NAMES = new Set(WORKSPACES.map(ws => ws.name))
 
-describe('Monorepo Package Metadata, Lockstep Version, Subpath Encapsulation, CLI Bins & .d.ts Parity (All 12 Workspaces)', () => {
-  it('enforces lockstep root version, internal dependency ranges, author, MIT license, OIDC repository.directory, files whitelist, and darwin-arm64 engines across all 12 workspaces', () => {
+describe('Monorepo Package Metadata, Subpath Encapsulation, Tarball Assets, CLI Bins & .d.ts Parity (All 12 Workspaces)', () => {
+  it('enforces semver validity, author, MIT license, OIDC repository.directory, files whitelist, and darwin-arm64 engines across all 12 workspaces', () => {
     assert.equal(WORKSPACES.length, 12)
-    assert.match(ROOT_PKG.version, /^\d+\.\d+\.\d+$/)
+    assert.match(ROOT_PKG.version, SEMVER_RE)
 
     for (const ws of WORKSPACES) {
       const wsRoot = path.join(ROOT, ws.dir)
@@ -142,8 +152,11 @@ describe('Monorepo Package Metadata, Lockstep Version, Subpath Encapsulation, CL
       const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
 
       assert.equal(pkg.name, ws.name)
-      assert.equal(pkg.version, ROOT_PKG.version, `${ws.name} version (${pkg.version}) must match root package.json (${ROOT_PKG.version})`)
-      assert.equal(pkg.author, 'Ivo von Putzer Reibegg')
+      assert.match(pkg.version, SEMVER_RE, `${ws.name} version (${pkg.version}) must be valid semver`)
+      assert.ok(
+        typeof pkg.author === 'string' && pkg.author.startsWith('Ivo von Putzer Reibegg'),
+        `${ws.name} author must start with "Ivo von Putzer Reibegg"`
+      )
       assert.equal(pkg.license, 'MIT')
       assert.equal(pkg.type, 'module')
       assert.deepEqual(pkg.os, ['darwin'])
@@ -157,10 +170,10 @@ describe('Monorepo Package Metadata, Lockstep Version, Subpath Encapsulation, CL
 
       for (const [depName, depRange] of Object.entries(pkg.dependencies ?? {})) {
         if (INTERNAL_WORKSPACE_NAMES.has(depName)) {
-          assert.equal(
+          assert.match(
             depRange,
-            `^${ROOT_PKG.version}`,
-            `${ws.name} internal dependency "${depName}" (${depRange}) must match ^${ROOT_PKG.version}`
+            SEMVER_RANGE_RE,
+            `${ws.name} internal dependency "${depName}" (${depRange}) must be a valid semver range`
           )
         }
       }
@@ -174,6 +187,24 @@ describe('Monorepo Package Metadata, Lockstep Version, Subpath Encapsulation, CL
       const licText = fs.readFileSync(path.join(wsRoot, 'LICENSE'), 'utf8')
       assert.ok(licText.includes('Ivo von Putzer Reibegg'))
     }
+
+    // Verify `npm pack --dry-run --json` packages `assets/tiktoken.bin.br` inside `mlx-stt`
+    const packCache = fs.mkdtempSync(path.join(os.tmpdir(), 'mlx-audio-pack-parity-'))
+    try {
+      const packRaw = execFileSync(
+        'npm',
+        ['pack', '--dry-run', '--json', '--workspace=packages/stt', '--cache', packCache],
+        { cwd: ROOT, encoding: 'utf8' }
+      )
+      const packJson = JSON.parse(packRaw)
+      const packedPaths = new Set((packJson[0]?.files ?? []).map(f => f.path))
+      assert.equal(packedPaths.has('assets/tiktoken.bin.br'), true)
+      assert.equal(packedPaths.has('index.js'), true)
+      assert.equal(packedPaths.has('index.d.ts'), true)
+      assert.equal(packedPaths.has('LICENSE'), true)
+    } finally {
+      fs.rmSync(packCache, { recursive: true, force: true })
+    }
   })
 
   it('verifies runtime exports match .d.ts declarations and blocks unexported internal paths across all 12 workspaces', async () => {
@@ -183,6 +214,7 @@ describe('Monorepo Package Metadata, Lockstep Version, Subpath Encapsulation, CL
     const kokoroDts = fs.readFileSync(path.join(ROOT, 'packages/tts/lib/kokoro.d.ts'), 'utf8')
 
     for (const ws of WORKSPACES) {
+      const wsPkg = JSON.parse(fs.readFileSync(path.join(ROOT, ws.dir, 'package.json'), 'utf8'))
       if (ws.privatePath) {
         await assert.rejects(
           () => import(ws.privatePath),
@@ -193,7 +225,7 @@ describe('Monorepo Package Metadata, Lockstep Version, Subpath Encapsulation, CL
       for (const [specifier, relDts] of ws.entrypoints) {
         const mod = await import(specifier)
         if (relDts === 'index.d.ts') {
-          assert.equal(mod.version, ROOT_PKG.version, `Runtime version export of "${specifier}" must match root package.json`)
+          assert.equal(mod.version, wsPkg.version, `Runtime version export of "${specifier}" must match own package.json`)
         }
         const dtsPath = path.join(ROOT, ws.dir, relDts)
         const rawDts = fs.readFileSync(dtsPath, 'utf8')
@@ -242,28 +274,42 @@ describe('Monorepo Package Metadata, Lockstep Version, Subpath Encapsulation, CL
     assert.equal(metalTtsMod.synthesize, ttsMod.synthesize)
   })
 
-  it('verifies cd.yml topological publish list matches all 12 workspaces in dependency order', () => {
-    const cdYml = fs.readFileSync(path.join(ROOT, '.github/workflows/cd.yml'), 'utf8')
-    const expectedOrder = [
-      'packages/audio',
-      'packages/vad',
-      'packages/stt',
-      'packages/tts',
-      'packages/voice',
-      'seo/whisper',
-      'seo/moonshine',
-      'seo/transcribe',
-      'seo/metal-stt',
-      'seo/kokoro',
-      'seo/say',
-      'seo/metal-tts'
-    ]
-    let lastIdx = -1
-    for (const dir of expectedOrder) {
-      const idx = cdYml.indexOf(`"${dir}"`)
-      assert.ok(idx > lastIdx, `Expected "${dir}" in topological order inside .github/workflows/cd.yml`)
-      lastIdx = idx
+  it('verifies scripts/version.js --topo topological order and cd.yml dynamic verification & OIDC gates', () => {
+    const topoOut = execFileSync(
+      process.execPath,
+      [path.join(ROOT, 'scripts/version.js'), '--topo'],
+      { cwd: ROOT, encoding: 'utf8' }
+    )
+    const topoDirs = topoOut.trim().split('\n')
+    assert.equal(topoDirs.length, WORKSPACES.length)
+    assert.deepEqual(new Set(topoDirs), new Set(WORKSPACES.map(w => w.dir)))
+
+    const indexByName = new Map()
+    const pkgsByDir = new Map()
+    for (let i = 0; i < topoDirs.length; i++) {
+      const dir = topoDirs[i]
+      const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, dir, 'package.json'), 'utf8'))
+      indexByName.set(pkg.name, i)
+      pkgsByDir.set(dir, pkg)
     }
+    for (const [dir, pkg] of pkgsByDir.entries()) {
+      const selfIdx = indexByName.get(pkg.name)
+      for (const depName of Object.keys(pkg.dependencies ?? {})) {
+        if (indexByName.has(depName)) {
+          assert.ok(
+            indexByName.get(depName) < selfIdx,
+            `Topological order violation: "${depName}" must precede "${pkg.name}" (${dir})`
+          )
+        }
+      }
+    }
+
+    const cdYml = fs.readFileSync(path.join(ROOT, '.github/workflows/cd.yml'), 'utf8')
+    assert.ok(cdYml.includes('runs-on: macos-15'), 'cd.yml must target macos-15')
+    assert.ok(cdYml.includes('node-version: 24'), 'cd.yml must target Node.js 24')
+    assert.ok(cdYml.includes('npm run test:coverage'), 'cd.yml must run npm run test:coverage')
+    assert.ok(cdYml.includes('node scripts/version.js --check'), 'cd.yml must verify workspace metadata sync')
+    assert.ok(cdYml.includes('node scripts/version.js --topo'), 'cd.yml must source publish order from scripts/version.js --topo')
     assert.ok(cdYml.includes('[[ "$VER" == "0.0.0" ]]'), 'cd.yml must skip placeholder 0.0.0 versions')
     assert.ok(cdYml.includes('--tag draft --provenance --access public'), 'cd.yml must publish prerelease drafts under --tag draft')
   })
@@ -285,5 +331,63 @@ describe('Monorepo Package Metadata, Lockstep Version, Subpath Encapsulation, CL
       )
     }
     assert.equal(binCount, 10)
+  })
+
+  it('exercises scripts/version.js sync, --check drift detection, prerelease versions, and cycle detection on an isolated fixture', () => {
+    assert.throws(
+      () => topologicalSortWorkspaces([
+        { dir: 'packages/a', group: 0, pkg: { name: 'pkg-a', dependencies: { 'pkg-b': '^0.1.0' } } },
+        { dir: 'packages/b', group: 0, pkg: { name: 'pkg-b', dependencies: { 'pkg-a': '^0.1.0' } } }
+      ]),
+      /cycle/i
+    )
+
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mlx-version-sync-'))
+    try {
+      fs.mkdirSync(path.join(tmpRoot, 'packages/alpha'), { recursive: true })
+      fs.mkdirSync(path.join(tmpRoot, 'packages/beta'), { recursive: true })
+      fs.writeFileSync(path.join(tmpRoot, 'package.json'), JSON.stringify({
+        name: 'fixture-root',
+        version: '0.1.0',
+        private: true,
+        workspaces: ['packages/*']
+      }))
+      fs.writeFileSync(path.join(tmpRoot, 'packages/alpha/package.json'), JSON.stringify({
+        name: 'fixture-alpha',
+        version: '0.0.1'
+      }))
+      fs.writeFileSync(path.join(tmpRoot, 'packages/beta/package.json'), JSON.stringify({
+        name: 'fixture-beta',
+        version: '0.0.1',
+        dependencies: { 'fixture-alpha': '^0.0.1' }
+      }))
+      fs.writeFileSync(path.join(tmpRoot, 'package-lock.json'), JSON.stringify({
+        name: 'fixture-root',
+        version: '0.0.1',
+        packages: {
+          '': { name: 'fixture-root', version: '0.0.1' },
+          'packages/alpha': { version: '0.0.1' },
+          'packages/beta': { version: '0.0.1', dependencies: { 'fixture-alpha': '^0.0.1' } }
+        }
+      }))
+
+      // Before sync, checkWorkspaceSync detects drift
+      const drifted = checkWorkspaceSync(tmpRoot)
+      assert.equal(drifted.ok, false)
+      assert.ok(drifted.errors.length >= 3)
+
+      // Sync to prerelease draft version and verify checkWorkspaceSync passes
+      const synced = syncWorkspaceVersion('v0.4.0-draft.1', tmpRoot)
+      assert.equal(synced.version, '0.4.0-draft.1')
+      const clean = checkWorkspaceSync(tmpRoot)
+      assert.equal(clean.ok, true)
+      const betaPkg = JSON.parse(fs.readFileSync(path.join(tmpRoot, 'packages/beta/package.json'), 'utf8'))
+      assert.equal(betaPkg.version, '0.4.0-draft.1')
+      assert.equal(betaPkg.dependencies['fixture-alpha'], '^0.4.0-draft.1')
+      assert.equal(betaPkg.author, CANONICAL_AUTHOR)
+      assert.throws(() => syncWorkspaceVersion('not-semver', tmpRoot), /Invalid target semver/)
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true })
+    }
   })
 })

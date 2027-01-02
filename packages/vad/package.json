@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "description": "Apple Silicon Metal spectral, RMS energy, and stateful neural Silero voice activity detector, 30-second Whisper valley chunker, and streaming VADStream for Node.js.",
   "license": "MIT",
-  "author": "Ivo von Putzer Reibegg",
+  "author": "Ivo von Putzer Reibegg <ivo.putzer@gmail.com> (https://github.com/ivoputzer)",
   "type": "module",
   "main": "./index.js",
   "types": "./index.d.ts",
