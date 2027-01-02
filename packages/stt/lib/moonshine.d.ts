@@ -15,7 +15,7 @@ import type {
   RMSNorm,
   RoPE
 } from 'mlx-nn'
-import type { TranscriptionOutputFormat, TranscriptionResult } from './format.js'
+import type { TranscriptionOutputFormat, TranscriptionResult, TranscriptionSegment } from './format.js'
 import type { CrossCacheSlot, WhisperDecoderCache } from './whisper.js'
 
 export declare const MOONSHINE_SAMPLE_RATE: 16000
@@ -283,6 +283,7 @@ export declare class Moonshine extends Module<(waveform: Float32Array | MLXArray
   encode (waveform: Float32Array | MLXArray): MLXArray
   decode (tokens: MLXArray, audioFeatures: MLXArray, options?: MoonshineDecoderForwardOptions): MLXArray
   forward (waveform: Float32Array | MLXArray, tokens: MLXArray): MLXArray
+  [Symbol.asyncDispose] (): Promise<void>
 }
 
 export interface LoadMoonshineOptions {
@@ -303,6 +304,7 @@ export interface TranscribeMoonshineOptions {
   maxTokens?: number
   maxTokensPerSec?: number
   maxChunkSec?: number
+  signal?: AbortSignal | null
   format?: TranscriptionOutputFormat | null
   execFileImpl?: ExecFileImpl
 }
@@ -318,6 +320,33 @@ export declare function loadMoonshine (
   repoOrPath: string,
   options?: LoadMoonshineOptions
 ): Promise<Moonshine>
+
+export declare function isAudioChunkStream (
+  input: unknown
+): input is AsyncIterable<Float32Array | Uint8Array> | Iterable<Float32Array | Uint8Array>
+
+export declare function streamSpeechWindowsFromChunks (
+  chunkIterable: AsyncIterable<Float32Array | Uint8Array> | Iterable<Float32Array | Uint8Array>,
+  sampleRate: number,
+  vadOpts: VadOptions,
+  maxChunkSec: number,
+  signal: AbortSignal | null,
+  fnName: string
+): AsyncGenerator<{ samples: Float32Array; startSec: number; durationSec: number }, void, unknown>
+
+export declare function transcribeMoonshineStream (
+  audioOrIterable:
+    | string
+    | Float32Array
+    | Uint8Array
+    | ArrayBuffer
+    | ArrayBufferView
+    | AsyncIterable<Float32Array | Uint8Array>
+    | Iterable<Float32Array | Uint8Array>,
+  options?: TranscribeMoonshineOptions
+): AsyncGenerator<TranscriptionSegment, void, unknown>
+
+export { transcribeMoonshineStream as transcribeStream }
 
 export declare function transcribeMoonshine (
   audioOrPath: string | Float32Array | Uint8Array | ArrayBuffer | ArrayBufferView,

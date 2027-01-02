@@ -11,7 +11,9 @@ import type {
   QuantizedLinear,
   QuantizationConfigInput
 } from 'mlx-nn'
+import type { TranscriptionSegment } from './format.js'
 import type { WhisperTokenizer } from './tokenizer.js'
+import type { TranscribeOptions } from './transcribe.js'
 
 export interface WhisperConfigInput {
   // MLX schema
@@ -74,6 +76,7 @@ export declare class WhisperDecoderCache {
   reset (): this
   dispose (): boolean
   [Symbol.dispose] (): void
+  [Symbol.asyncDispose] (): Promise<void>
 }
 
 export interface WhisperAttentionOptions {
@@ -189,6 +192,7 @@ export declare class Whisper extends Module<(mel: MLXArray, tokens: MLXArray) =>
   decode (tokens: MLXArray, audioFeatures: MLXArray, options: TextDecoderForwardOptions & { returnCrossAttentions: true }): TextDecoderCrossAttentionResult
   decode (tokens: MLXArray, audioFeatures: MLXArray, options?: TextDecoderForwardOptions): MLXArray | TextDecoderCrossAttentionResult
   forward (mel: MLXArray, tokens: MLXArray): MLXArray
+  [Symbol.asyncDispose] (): Promise<void>
 }
 
 export interface LoadWhisperOptions {
@@ -219,3 +223,15 @@ export declare function loadWhisper (
   repoOrPath: string,
   options?: LoadWhisperOptions
 ): Promise<Whisper>
+
+export declare function transcribeStream (
+  audioOrIterable:
+    | string
+    | Float32Array
+    | Uint8Array
+    | ArrayBuffer
+    | ArrayBufferView
+    | AsyncIterable<Float32Array | Uint8Array>
+    | Iterable<Float32Array | Uint8Array>,
+  options?: TranscribeOptions
+): AsyncGenerator<TranscriptionSegment, void, unknown>

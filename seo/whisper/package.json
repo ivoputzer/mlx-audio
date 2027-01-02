@@ -1,9 +1,9 @@
 {
   "name": "mlx-whisper",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Apple Silicon OpenAI Whisper speech-to-text engine and CLI (FP16, 8-bit & 4-bit quantized) for Node.js, powered by mlx-stt, mlx-nn, and mlx-core.",
   "license": "MIT",
-  "author": "Ivo von Putzer Reibegg",
+  "author": "Ivo von Putzer Reibegg <ivo.putzer@gmail.com> (https://github.com/ivoputzer)",
   "type": "module",
   "main": "./index.js",
   "types": "./index.d.ts",
@@ -53,6 +53,6 @@
     "vtt"
   ],
   "dependencies": {
-    "mlx-stt": "^0.3.0"
+    "mlx-stt": "^0.4.0"
   }
 }

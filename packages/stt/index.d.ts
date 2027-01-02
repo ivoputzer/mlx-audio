@@ -4,6 +4,7 @@ export {
   WHISPER_LANGUAGES,
   resolveLanguageCode,
   bytesToUnicode,
+  clearWhisperTokenizerCache,
   WhisperTokenizer
 } from './lib/tokenizer.js'
 
@@ -61,6 +62,9 @@ export {
   MoonshineDecoder,
   Moonshine,
   loadMoonshine,
+  isAudioChunkStream,
+  streamSpeechWindowsFromChunks,
+  transcribeMoonshineStream,
   transcribeMoonshine
 } from './lib/moonshine.js'
 
@@ -120,10 +124,13 @@ export type {
 } from './lib/format.js'
 
 export {
+  SttPipeline,
   loadModel,
+  loadSttModel,
   compressionRatio,
   detectLanguage,
-  transcribe
+  transcribe,
+  transcribeStream
 } from './lib/transcribe.js'
 
 export type {

@@ -71,6 +71,12 @@ describe('mlx-audio Slaney Mel filterbanks & Metal log-Mel spectrogram', () => {
     assert.throws(() => melFilters(16000, 400, 80, { fMin: -10 }), MLXError)
     assert.throws(() => melFilters(16000, 400, 80, { fMin: 4000, fMax: 4000 }), MLXError)
     assert.throws(() => melFilters(16000, 400, 80, { fMax: 9000 }), MLXError)
+    assert.throws(() => melFilters(16000, 400, 80, { norm: 'htk' }), MLXError)
+    assert.throws(() => melFilters(16000, 400, 80, { dtype: 'int32' }), MLXError)
+
+    using fUnnormFp16 = melFilters(24000, 1024, 100, { norm: null, dtype: 'float16' })
+    assert.deepEqual(fUnnormFp16.shape, [513, 100])
+    assert.equal(fUnnormFp16.dtype, 'float16')
   })
 
   it('computes Whisper-compatible logMelSpectrogram for Float32Array & MLXArray inputs with 0 B leak', () => {
@@ -109,11 +115,36 @@ describe('mlx-audio Slaney Mel filterbanks & Metal log-Mel spectrogram', () => {
     using melTiny = logMelSpectrogram(tiny, { nFft: 400, hopLength: 500 })
     assert.deepEqual(melTiny.shape, [1, 80])
 
+    // Vocos / zero-shot TTS natural-log ('ln') & 'log10' Mel modes, norm: null, dropLastFrame: false, Float16Array input, and float16/bfloat16 output dtypes
+    const pcm16 = Float16Array.from(pcm)
+    using melLn = logMelSpectrogram(pcm16, {
+      nMels: 100,
+      logScale: 'ln',
+      norm: null,
+      dropLastFrame: false,
+      dtype: 'float16'
+    })
+    assert.deepEqual(melLn.shape, [101, 100])
+    assert.equal(melLn.dtype, 'float16')
+
+    using melLog10 = logMelSpectrogram(pcm, {
+      logScale: 'log10',
+      floor: 1e-7,
+      dtype: 'bfloat16'
+    })
+    assert.deepEqual(melLog10.shape, [100, 80])
+    assert.equal(melLog10.dtype, 'bfloat16')
+
     // Validation error branches
     assert.throws(() => logMelSpectrogram('bad'), MLXError)
     assert.throws(() => logMelSpectrogram(new Float32Array(0)), MLXError)
     using twoD = array([[1, 2], [3, 4]])
     assert.throws(() => logMelSpectrogram(twoD), MLXError)
     assert.throws(() => logMelSpectrogram(pcm, { fMin: 5000, fMax: 2000 }), MLXError)
+    assert.throws(() => logMelSpectrogram(pcm, { logScale: 'db' }), MLXError)
+    assert.throws(() => logMelSpectrogram(pcm, { floor: 0 }), MLXError)
+    assert.throws(() => logMelSpectrogram(pcm, { norm: 'bad' }), MLXError)
+    assert.throws(() => logMelSpectrogram(pcm, { dropLastFrame: 'no' }), MLXError)
+    assert.throws(() => logMelSpectrogram(pcm, { dtype: 'uint8' }), MLXError)
   })
 })

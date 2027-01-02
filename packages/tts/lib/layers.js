@@ -155,6 +155,10 @@ function matchDtype (tensor, targetDtype) {
   return tensor.dtype === targetDtype ? tensor : tensor.astype(targetDtype)
 }
 
+function linearComputeDtype (linearMod) {
+  return linearMod.scales ? linearMod.scales.dtype : linearMod.weight.dtype
+}
+
 export class WeightNormConv1d extends Module {
   constructor (inChannels, outChannels, kernelSize, options = {}) {
     super()
@@ -167,7 +171,7 @@ export class WeightNormConv1d extends Module {
     const dilation = opts.dilation === undefined ? 1 : assertPositiveInt(opts.dilation, 'WeightNormConv1d', 'dilation')
     const groups = opts.groups === undefined ? 1 : assertPositiveInt(opts.groups, 'WeightNormConv1d', 'groups')
     const hasBias = opts.bias === undefined ? true : assertBoolean(opts.bias, 'WeightNormConv1d', 'bias')
-    const eps = opts.eps === undefined ? 1e-12 : assertPositiveFinite(opts.eps, 'WeightNormConv1d', 'eps')
+    const eps = opts.eps === undefined ? 1e-7 : assertPositiveFinite(opts.eps, 'WeightNormConv1d', 'eps')
     const layout = opts.layout === undefined ? 'NLC' : assertLayout1d(opts.layout, 'WeightNormConv1d')
     const dtype = opts.dtype === undefined ? 'float32' : assertFloatDType(opts.dtype, 'WeightNormConv1d')
 
@@ -209,10 +213,23 @@ export class WeightNormConv1d extends Module {
       return this.weight
     }
     return tidy(() => {
-      const vNorm = maximum(norm(this.weightV, { axis: [1, 2], keepDims: true }), this.eps)
+      const safeEps = this.weightV.dtype === 'float16' ? Math.max(this.eps, 1e-6) : this.eps
+      const vNorm = maximum(norm(this.weightV, { axis: [1, 2], keepDims: true }), safeEps)
       const normalized = mul(this.weightG, div(this.weightV, vNorm))
       return matchDtype(normalized, this.weightV.dtype)
     })
+  }
+
+  update (parameters, options) {
+    if (
+      !this.isFolded &&
+      isPlainObject(parameters) &&
+      Object.hasOwn(parameters, 'weight') &&
+      !Object.hasOwn(parameters, 'weightV')
+    ) {
+      this.foldWeightNorm()
+    }
+    return super.update(parameters, options)
   }
 
   foldWeightNorm () {
@@ -263,7 +280,7 @@ export class WeightNormConvTranspose1d extends Module {
       : assertNonNegativeInt(opts.outputPadding, 'WeightNormConvTranspose1d', 'outputPadding')
     const groups = opts.groups === undefined ? 1 : assertPositiveInt(opts.groups, 'WeightNormConvTranspose1d', 'groups')
     const hasBias = opts.bias === undefined ? true : assertBoolean(opts.bias, 'WeightNormConvTranspose1d', 'bias')
-    const eps = opts.eps === undefined ? 1e-12 : assertPositiveFinite(opts.eps, 'WeightNormConvTranspose1d', 'eps')
+    const eps = opts.eps === undefined ? 1e-7 : assertPositiveFinite(opts.eps, 'WeightNormConvTranspose1d', 'eps')
     const layout = opts.layout === undefined ? 'NLC' : assertLayout1d(opts.layout, 'WeightNormConvTranspose1d')
     const dtype = opts.dtype === undefined ? 'float32' : assertFloatDType(opts.dtype, 'WeightNormConvTranspose1d')
 
@@ -307,10 +324,23 @@ export class WeightNormConvTranspose1d extends Module {
       return this.weight
     }
     return tidy(() => {
-      const vNorm = maximum(norm(this.weightV, { axis: [1, 2], keepDims: true }), this.eps)
+      const safeEps = this.weightV.dtype === 'float16' ? Math.max(this.eps, 1e-6) : this.eps
+      const vNorm = maximum(norm(this.weightV, { axis: [1, 2], keepDims: true }), safeEps)
       const normalized = mul(this.weightG, div(this.weightV, vNorm))
       return matchDtype(normalized, this.weightV.dtype)
     })
+  }
+
+  update (parameters, options) {
+    if (
+      !this.isFolded &&
+      isPlainObject(parameters) &&
+      Object.hasOwn(parameters, 'weight') &&
+      !Object.hasOwn(parameters, 'weightV')
+    ) {
+      this.foldWeightNorm()
+    }
+    return super.update(parameters, options)
   }
 
   foldWeightNorm () {
@@ -396,7 +426,10 @@ export class AdaIN1d extends Module {
     }
 
     return tidy(() => {
-      const s2d = normalizeStyle2d(style, batch, this.styleDim, 'AdaIN1d.forward')
+      const s2d = matchDtype(
+        normalizeStyle2d(style, batch, this.styleDim, 'AdaIN1d.forward'),
+        linearComputeDtype(this.fc)
+      )
       const xNlc = isNcl ? transpose(x, [0, 2, 1]) : x
       const normed = this.norm(xNlc)
       const [gamma, beta] = split(expandDims(this.fc(s2d), 1), 2, { axis: -1 })
@@ -436,7 +469,10 @@ export class AdaLayerNorm extends Module {
     }
 
     return tidy(() => {
-      const s2d = normalizeStyle2d(style, batch, this.styleDim, 'AdaLayerNorm.forward')
+      const s2d = matchDtype(
+        normalizeStyle2d(style, batch, this.styleDim, 'AdaLayerNorm.forward'),
+        linearComputeDtype(this.fc)
+      )
       const normed = this.norm(x)
       const [gamma, beta] = split(expandDims(this.fc(s2d), 1), 2, { axis: -1 })
       return matchDtype(add(mul(add(gamma, 1), normed), beta), x.dtype)

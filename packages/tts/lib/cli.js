@@ -5,11 +5,11 @@ import { synthesize } from './synthesize.js'
 
 const { version: VERSION } = createRequire(import.meta.url)('../package.json')
 
-function buildHelpText (binName, defaultModel) {
+function buildHelpText (binName, defaultModel, cliVersion) {
   return `Usage: ${binName} [options] "<text>"
        echo "<text>" | ${binName} [options]
 
-Apple Silicon Metal neural text-to-speech CLI (${binName} v${VERSION})
+Apple Silicon Metal neural text-to-speech CLI (${binName} v${cliVersion})
 
 Options:
   -m, --model <repo-or-path>  TTS model ID or local path (default: ${defaultModel})
@@ -28,15 +28,20 @@ async function readStdinText (stdinSource) {
   if (typeof stdinSource === 'string') {
     return stdinSource
   }
-  const chunks = []
+  const decoder = new TextDecoder('utf-8')
+  let out = ''
   for await (const chunk of stdinSource) {
-    chunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+    out += typeof chunk === 'string'
+      ? chunk
+      : decoder.decode(chunk, { stream: true })
   }
-  return chunks.join('')
+  out += decoder.decode()
+  return out
 }
 
 export async function runTtsCli (argv = process.argv.slice(2), io = {}, config = {}) {
   const binName = config.binName ?? 'mlx-tts'
+  const cliVersion = config.version ?? VERSION
   const defaultModel = config.defaultModel ?? DEFAULT_KOKORO_MODEL
   const stdout = io.stdout ?? (msg => process.stdout.write(msg))
   const stderr = io.stderr ?? (msg => process.stderr.write(msg))
@@ -60,19 +65,19 @@ export async function runTtsCli (argv = process.argv.slice(2), io = {}, config =
       }
     })
   } catch (err) {
-    stderr(`${binName}: ${err.message}\n\n${buildHelpText(binName, defaultModel)}`)
+    stderr(`${binName}: ${err.message}\n\n${buildHelpText(binName, defaultModel, cliVersion)}`)
     return 1
   }
 
   const { values, positionals } = parsed
 
   if (values.help) {
-    stdout(buildHelpText(binName, defaultModel))
+    stdout(buildHelpText(binName, defaultModel, cliVersion))
     return 0
   }
 
   if (values.version) {
-    stdout(`${binName} v${VERSION}\n`)
+    stdout(`${binName} v${cliVersion}\n`)
     return 0
   }
 
@@ -86,7 +91,8 @@ export async function runTtsCli (argv = process.argv.slice(2), io = {}, config =
   }
 
   let inputText = ''
-  if (positionals.length > 0) {
+  const useStdinFlag = positionals.length === 1 && positionals[0] === '-'
+  if (positionals.length > 0 && !useStdinFlag) {
     inputText = positionals.join(' ')
   } else {
     const stdinSource = io.stdin !== undefined
@@ -98,7 +104,7 @@ export async function runTtsCli (argv = process.argv.slice(2), io = {}, config =
   }
 
   if (inputText.trim().length === 0) {
-    stderr(`${binName}: missing input text (pass "<text>" or pipe stdin)\n\n${buildHelpText(binName, defaultModel)}`)
+    stderr(`${binName}: missing input text (pass "<text>" or pipe stdin)\n\n${buildHelpText(binName, defaultModel, cliVersion)}`)
     return 1
   }
 

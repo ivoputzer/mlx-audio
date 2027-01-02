@@ -445,6 +445,163 @@ describe('mlx-stt subtitle formatters, language detector, transcribe() & CLI', (
       const enRes = await transcribe(new Float32Array(0), { modelInstance: enModel })
       assert.equal(enRes.language, 'en')
 
+      // 7. SttPipeline, loadSttModel(), transcribeStream() over live AsyncIterable + AbortSignal cancellation
+      const { SttPipeline, loadSttModel, transcribeStream, Moonshine } = await import('mlx-stt')
+      assert.throws(() => new SttPipeline({}), MLXError)
+      {
+        const rawPipeModel = await loadSttModel(ckptDir)
+        assert.equal(rawPipeModel.modelType, 'whisper')
+        assert.equal(rawPipeModel.disposed, false)
+        const pipeRes = await rawPipeModel.transcribe(makeSpeechTone(3200), {
+          language: 'en',
+          vad: false,
+          noSpeechThreshold: null,
+          logprobThreshold: null
+        })
+        assert.equal(pipeRes.text, 'A')
+
+        // Stream via pipeline & via transcribe({ modelInstance: SttPipeline })
+        const viaPipeModelInst = await transcribe(makeSpeechTone(3200), {
+          modelInstance: rawPipeModel,
+          language: 'en',
+          vad: false,
+          noSpeechThreshold: null,
+          logprobThreshold: null
+        })
+        assert.equal(viaPipeModelInst.text, 'A')
+
+        const pipeStreamSegs = []
+        for await (const seg of rawPipeModel.transcribeStream(makeSpeechTone(3200), {
+          language: 'en',
+          vad: false,
+          noSpeechThreshold: null,
+          logprobThreshold: null
+        })) {
+          pipeStreamSegs.push(seg)
+        }
+        assert.equal(pipeStreamSegs.length, 1)
+
+        await assert.rejects(() => rawPipeModel.transcribe(makeSpeechTone(3200), 'bad'), MLXError)
+        assert.throws(() => rawPipeModel.transcribeStream(makeSpeechTone(3200), 'bad'), MLXError)
+
+        assert.equal(rawPipeModel.dispose(), true)
+        assert.equal(rawPipeModel.dispose(), false)
+        assert.equal(rawPipeModel.disposed, true)
+        await assert.rejects(() => rawPipeModel.transcribe(makeSpeechTone(3200)), MLXError)
+        assert.throws(() => rawPipeModel.transcribeStream(makeSpeechTone(3200)), MLXError)
+        await assert.rejects(() => transcribe(makeSpeechTone(3200), { modelInstance: rawPipeModel }), MLXError)
+      }
+      {
+        using syncScopedPipe = new SttPipeline(new Whisper(TINY_CFG, { tokenizer: tok }))
+        assert.equal(syncScopedPipe.modelType, 'whisper')
+      }
+      {
+        await using asyncMoonPipe = new SttPipeline(new Moonshine({
+          vocab_size: 8,
+          hidden_size: 32,
+          intermediate_size: 64,
+          encoder_num_hidden_layers: 1,
+          decoder_num_hidden_layers: 1,
+          encoder_num_attention_heads: 4,
+          decoder_num_attention_heads: 4
+        }))
+        assert.equal(asyncMoonPipe.modelType, 'moonshine')
+        const moonViaWhisperStream = []
+        for await (const seg of transcribeStream(new Float32Array(0), { modelInstance: asyncMoonPipe })) {
+          moonViaWhisperStream.push(seg)
+        }
+        assert.equal(moonViaWhisperStream.length, 0)
+      }
+
+      // Live AsyncIterable PCM chunk stream on multilingual Whisper (auto-detecting language on first speech window!)
+      // Window 1 prompt: [sot, <|en|>, <|transcribe|>, <|notimestamps|>] (len 4 -> pos 3=idA, pos 4=eot)
+      // Window 2 prompt adds `<|startofprev|>, idA` prefix (len 6 -> pos 5=idB, pos 6=eot)
+      sculptDeterministicDecoder(model, { 3: idA, 4: tok.eot, 5: idB, 6: tok.eot })
+      async function * liveWhisperChunks () {
+        yield new Float32Array(2400)
+        yield makeSpeechTone(4800)
+        yield new Float32Array(4800)
+        yield makeSpeechTone(4800)
+        yield new Float32Array(4800)
+      }
+      const liveSegs = []
+      for await (const seg of transcribeStream(liveWhisperChunks(), {
+        modelInstance: model,
+        timestamps: false,
+        vadOptions: { minSpeechMs: 100, minSilenceMs: 150 },
+        noSpeechThreshold: null,
+        logprobThreshold: null
+      })) {
+        liveSegs.push(seg)
+      }
+      assert.equal(liveSegs.length, 2)
+      assert.equal(liveSegs[0].text, 'A')
+      assert.equal(liveSegs[1].text, 'B')
+
+      // Early break from auto-owned transcribeStream disposes Whisper cleanly + execFileImpl forwarding
+      sculptDeterministicDecoder(model, { 2: t0, 3: idA, 4: t1, 5: tok.eot })
+      await saveWeights(model, path.join(ckptDir, 'model.safetensors'))
+      let whisperBreakCount = 0
+      for await (const seg of transcribeStream(wavFile, {
+        model: ckptDir,
+        language: 'en',
+        vad: false,
+        noSpeechThreshold: null,
+        logprobThreshold: null,
+        execFileImpl: () => {}
+      })) {
+        assert.equal(seg.text, 'A')
+        if (++whisperBreakCount === 1) break
+      }
+
+      // Direct non-stream transcribeStream() on multilingual Whisper without explicit language auto-detects language
+      const autoLangDirectSegs = []
+      for await (const seg of transcribeStream(makeSpeechTone(3200), {
+        modelInstance: model,
+        vad: false,
+        noSpeechThreshold: null,
+        logprobThreshold: null
+      })) {
+        autoLangDirectSegs.push(seg)
+      }
+      assert.equal(autoLangDirectSegs.length, 1)
+
+      // transcribeStream validation & AbortSignal errors
+      await assert.rejects(
+        async () => {
+          for await (const _s of transcribeStream(speech, 'bad')) assert.fail(String(_s))
+        },
+        MLXError
+      )
+      await assert.rejects(
+        async () => {
+          for await (const _s of transcribeStream(speech, { signal: 123 })) assert.fail(String(_s))
+        },
+        MLXError
+      )
+      const preAborted = new AbortController()
+      preAborted.abort()
+      await assert.rejects(
+        async () => {
+          for await (const _s of transcribeStream(speech, { signal: preAborted.signal })) assert.fail(String(_s))
+        },
+        MLXError
+      )
+      // Mid-decode abort via evalAsync({ signal })
+      const midWhisperCtrl = new AbortController()
+      const abortingWhisperPromise = transcribe(makeSpeechTone(3200), {
+        modelInstance: model,
+        language: 'en',
+        vad: false,
+        timestamps: false,
+        maxTokens: 6,
+        noSpeechThreshold: null,
+        logprobThreshold: null,
+        signal: midWhisperCtrl.signal
+      })
+      setImmediate(() => midWhisperCtrl.abort())
+      await assert.rejects(() => abortingWhisperPromise, MLXError)
+
       // Validation errors
       await assert.rejects(() => transcribe(speech, 'bad'), MLXError)
       await assert.rejects(() => transcribe(speech, { task: 'invalid' }), MLXError)
@@ -491,8 +648,71 @@ describe('mlx-stt subtitle formatters, language detector, transcribe() & CLI', (
       assert.ok(badFlag.getErr().includes('Unknown option'))
 
       const noPos = captureIo()
-      assert.equal(await runCli([], noPos.io), 1)
-      assert.ok(noPos.getErr().includes('expected exactly 1'))
+      const prevTty = process.stdin.isTTY
+      Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true })
+      try {
+        assert.equal(await runCli([], noPos.io), 1)
+        assert.ok(noPos.getErr().includes('expected'))
+
+        const dashNoPipe = captureIo()
+        assert.equal(await runCli(['-'], dashNoPipe.io), 1)
+        assert.ok(dashNoPipe.getErr().includes('requires piped audio'))
+      } finally {
+        Object.defineProperty(process.stdin, 'isTTY', { value: prevTty, configurable: true })
+      }
+
+      const tooManyPos = captureIo()
+      assert.equal(await runCli(['a.wav', 'b.wav'], tooManyPos.io), 1)
+      assert.ok(tooManyPos.getErr().includes('at most 1'))
+
+      // Piped stdin via "-" and implicit non-TTY stdin (Uint8Array & string chunks) + custom config.version
+      let pipedBuf = null
+      const pipeCap = captureIo()
+      pipeCap.io.stdin = (async function * () {
+        yield new Uint8Array([82, 73, 70, 70])
+        yield 'WAVE'
+      })()
+      assert.equal(
+        await runCli(['-'], pipeCap.io, {
+          version: '9.9.9',
+          transcribeImpl: async input => {
+            pipedBuf = input
+            return 'from stdin\n'
+          }
+        }),
+        0
+      )
+      assert.ok(pipedBuf instanceof Uint8Array && pipedBuf.byteLength === 8)
+      assert.equal(pipeCap.getOut(), 'from stdin\n')
+
+      const customVerCap = captureIo()
+      assert.equal(await runCli(['-v'], customVerCap.io, { binName: 'mlx-whisper', version: '0.3.9' }), 0)
+      assert.equal(customVerCap.getOut(), 'mlx-whisper v0.3.9\n')
+
+      // Implicit process.stdin when non-TTY and io.stdin is omitted
+      const origStdinDesc = Object.getOwnPropertyDescriptor(process, 'stdin')
+      const fakeProcStdin = {
+        isTTY: false,
+        async * [Symbol.asyncIterator] () {
+          yield new Uint8Array([1, 2, 3, 4])
+        }
+      }
+      Object.defineProperty(process, 'stdin', { value: fakeProcStdin, configurable: true })
+      try {
+        const implicitCap = captureIo()
+        assert.equal(
+          await runCli([], implicitCap.io, {
+            transcribeImpl: async input => {
+              assert.equal(input.byteLength, 4)
+              return 'implicit ok\n'
+            }
+          }),
+          0
+        )
+        assert.equal(implicitCap.getOut(), 'implicit ok\n')
+      } finally {
+        if (origStdinDesc) Object.defineProperty(process, 'stdin', origStdinDesc)
+      }
 
       const nulIn = captureIo()
       assert.equal(await runCli(['bad\0.wav'], nulIn.io), 1)
@@ -542,6 +762,51 @@ describe('mlx-stt subtitle formatters, language detector, transcribe() & CLI', (
       )
       assert.equal(codeFile, 0)
       assert.ok(fs.readFileSync(outFile, 'utf8').startsWith('WEBVTT'))
+
+      // --stream progressive output across txt, json, srt, vtt (non-empty & empty), and --stream -o <file>
+      const mockStreamImpl = async function * () {
+        yield { id: 0, start: 0, end: 0.8, text: 'First chunk', tokens: [1], avgLogprob: -0.1, noSpeechProb: 0.01 }
+        yield { id: 1, start: 0.8, end: 1.6, text: 'Second chunk', tokens: [2], avgLogprob: -0.1, noSpeechProb: 0.01 }
+      }
+      for (const [fmt, needle] of [
+        ['txt', 'First chunk\nSecond chunk\n'],
+        ['json', '"text":"First chunk"'],
+        ['srt', '2\n00:00:00,800 --> 00:00:01,600'],
+        ['vtt', 'WEBVTT\n\n00:00:00.000 --> 00:00:00.800']
+      ]) {
+        const sCap = captureIo()
+        assert.equal(
+          await runCli(['audio.wav', '--stream', '-f', fmt], sCap.io, { transcribeStreamImpl: mockStreamImpl }),
+          0
+        )
+        assert.ok(sCap.getOut().includes(needle), `Expected --stream -f ${fmt} output to include ${needle}`)
+      }
+      const emptyVttStreamCap = captureIo()
+      assert.equal(
+        await runCli(['audio.wav', '--stream', '-f', 'vtt'], emptyVttStreamCap.io, {
+          transcribeStreamImpl: async function * () {}
+        }),
+        0
+      )
+      assert.equal(emptyVttStreamCap.getOut(), 'WEBVTT\n')
+
+      const streamOutFile = path.join(tmpDir, 'streamed.srt')
+      assert.equal(
+        await runCli(['audio.wav', '--stream', '-f', 'srt', '-o', streamOutFile], captureIo().io, {
+          transcribeStreamImpl: mockStreamImpl
+        }),
+        0
+      )
+      assert.ok(fs.readFileSync(streamOutFile, 'utf8').includes('Second chunk'))
+
+      const emptyStreamOutFile = path.join(tmpDir, 'streamed-empty.txt')
+      assert.equal(
+        await runCli(['audio.wav', '--stream', '-l', 'de', '-o', emptyStreamOutFile], captureIo().io, {
+          transcribeStreamImpl: async function * () {}
+        }),
+        0
+      )
+      assert.equal(fs.readFileSync(emptyStreamOutFile, 'utf8'), '')
 
       // Default process.stdout / process.stderr fallback coverage + error handling (MLXError & generic Error)
       const origStdout = process.stdout.write

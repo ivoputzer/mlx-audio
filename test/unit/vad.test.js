@@ -168,7 +168,7 @@ describe('mlx-vad Metal spectral + RMS voice activity detection & streaming chun
     assert.ok(chunks[2].durationSec >= 2.4)
   })
 
-  it('streams arbitrary push chunks through VADStream with flush, reset, and Symbol.dispose', () => {
+  it('streams arbitrary push chunks through VADStream with flush, reset, and Symbol.dispose', async () => {
     const sr = 16000
     const baseAudio = synthesizeSpeechFixture(sr, [
       { kind: 'silence', sec: 0.30 },
@@ -217,10 +217,14 @@ describe('mlx-vad Metal spectral + RMS voice activity detection & streaming chun
     stream.process(shortTail)
     assert.deepEqual(stream.flush(), [])
 
-    // Symbol.dispose & idempotent dispose()
+    // Symbol.dispose, Symbol.asyncDispose & idempotent dispose()
     {
       using scoped = new VADStream()
       assert.equal(scoped.disposed, false)
+    }
+    {
+      await using asyncScoped = new VADStream()
+      assert.equal(asyncScoped.disposed, false)
     }
     assert.equal(stream.dispose(), true)
     assert.equal(stream.dispose(), false)

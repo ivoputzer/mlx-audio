@@ -607,4 +607,8 @@ export class VADStream {
   [Symbol.dispose] () {
     this.dispose()
   }
+
+  async [Symbol.asyncDispose] () {
+    this.dispose()
+  }
 }

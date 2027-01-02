@@ -28,6 +28,7 @@ export type {
   PushAudioResult,
   VoiceSayOptions,
   VoiceTurnResult,
+  DuplexInputFormat,
   RunDuplexStreamOptions,
   DuplexStreamResult
 } from './lib/session.js'

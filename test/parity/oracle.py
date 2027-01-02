@@ -1,8 +1,10 @@
+import json
 import math
 import sys
 import numpy as np
 import mlx.core as mx
 import mlx.nn as nn
+from misaki import en as misaki_en
 
 
 def slaney_mel_filters(sample_rate=16000, n_fft=400, n_mels=80, f_min=0.0, f_max=None):
@@ -469,8 +471,28 @@ def build_tts_parity_fixtures():
     return tts
 
 
+G2P_PARITY_CORPUS = [
+    "The quick brown fox jumps over the lazy dog.",
+    "The apple is on the table, and the hour has come.",
+    "A dog and an elephant went to the park to eat.",
+    "Streaming audio on Apple Silicon Metal.",
+    "Second clause prefetched cleanly.",
+    "clause through though thought tough queue colonel archive cache subtle island schedule",
+    "clauses prefetched streaming cleanly waiting getting wanted",
+    "Run the API and CLI on CPU or GPU with JSON and LLM!",
+    "Testing FP16, BF16, and ARM64 in 1991, 2000, 2005, and 2026.",
+    "[Kokoro](/kˈOkəɹO/) runs fast on Metal.",
+]
+
+
+def build_g2p_parity_fixtures():
+    g2p = misaki_en.G2P(trf=False)
+    return [{"text": text, "phonemes": g2p(text)[0]} for text in G2P_PARITY_CORPUS]
+
+
 def main():
     out_path = sys.argv[1]
+    g2p_json_path = sys.argv[2] if len(sys.argv) > 2 else None
     mx.random.seed(1234)
     np.random.seed(1234)
 
@@ -606,6 +628,9 @@ def main():
 
     mx.eval(*tensors.values())
     mx.save_safetensors(out_path, tensors)
+    if g2p_json_path is not None:
+        with open(g2p_json_path, "w", encoding="utf-8") as f:
+            json.dump({"cases": build_g2p_parity_fixtures()}, f, ensure_ascii=False, indent=2)
 
 
 if __name__ == "__main__":

@@ -1,13 +1,12 @@
 import { EventEmitter } from 'node:events'
 import { ERR_CODES, MLXError } from 'mlx-core'
-import { playAudio } from 'mlx-audio'
+import { playAudio, resample } from 'mlx-audio'
 import { VADStream } from 'mlx-vad'
-import { Moonshine, Whisper, loadModel as loadSttModel, transcribe } from 'mlx-stt'
+import { loadModel as loadSttModel, transcribe } from 'mlx-stt'
 import {
   DEFAULT_KOKORO_MODEL,
   DEFAULT_KOKORO_VOICE,
-  KokoroModel,
-  TtsPipeline,
+  isTtsModel,
   loadTtsModel,
   synthesizeStream
 } from 'mlx-tts'
@@ -56,7 +55,7 @@ function isAbortLikeError (err, signal) {
   if (signal.aborted) {
     return true
   }
-  if (!(err instanceof Error)) {
+  if (!Error.isError(err)) {
     return false
   }
   return err.name === 'AbortError' || /abort/i.test(String(err.message))
@@ -93,6 +92,15 @@ export function extractSpeakableClauses (buffer, flush = false) {
   }
 
   return { clauses, remaining: rest }
+}
+
+function isSttEncoderDecoderModel (candidate) {
+  return (
+    candidate !== null &&
+    (typeof candidate === 'object' || typeof candidate === 'function') &&
+    typeof candidate.encode === 'function' &&
+    typeof candidate.decode === 'function'
+  )
 }
 
 function isAsyncOrSyncIterable (val) {
@@ -277,24 +285,7 @@ export class VoiceSession extends EventEmitter {
   }
 
   async #transcribeSamples (samples, signal) {
-    if (this.#sttSource instanceof Whisper || this.#sttSource instanceof Moonshine) {
-      const res = await transcribe(samples, {
-        modelInstance: this.#sttSource,
-        vad: false,
-        timestamps: false
-      })
-      return res.text
-    }
-
-    if (typeof this.#sttSource === 'function') {
-      const customRes = await this.#sttSource(samples, {
-        sampleRate: this.sampleRate,
-        signal
-      })
-      return typeof customRes === 'string' ? customRes : String(customRes?.text ?? '')
-    }
-
-    if (this.#sttSource !== null && typeof this.#sttSource === 'object') {
+    if (this.#sttSource !== null && (typeof this.#sttSource === 'object' || typeof this.#sttSource === 'function')) {
       if (typeof this.#sttSource.transcribe === 'function') {
         const res = await this.#sttSource.transcribe(samples, {
           sampleRate: this.sampleRate,
@@ -302,9 +293,25 @@ export class VoiceSession extends EventEmitter {
         })
         return typeof res === 'string' ? res : String(res?.text ?? '')
       }
+      if (isSttEncoderDecoderModel(this.#sttSource)) {
+        const res = await transcribe(samples, {
+          modelInstance: this.#sttSource,
+          vad: false,
+          timestamps: false,
+          signal
+        })
+        return res.text
+      }
+      if (typeof this.#sttSource === 'function') {
+        const customRes = await this.#sttSource(samples, {
+          sampleRate: this.sampleRate,
+          signal
+        })
+        return typeof customRes === 'string' ? customRes : String(customRes?.text ?? '')
+      }
       throw new MLXError(
         ERR_CODES.INVALID_ARG,
-        'VoiceSession stt option must be a transcribe function, { transcribe }, Whisper, or Moonshine instance'
+        'VoiceSession stt option must be a transcribe function, { transcribe }, or STT encoder-decoder model'
       )
     }
 
@@ -315,7 +322,8 @@ export class VoiceSession extends EventEmitter {
     const res = await transcribe(samples, {
       modelInstance: this.#loadedSttModel,
       vad: false,
-      timestamps: false
+      timestamps: false,
+      signal
     })
     return res.text
   }
@@ -324,27 +332,7 @@ export class VoiceSession extends EventEmitter {
     const voice = options.voice ?? this.voice
     const speed = options.speed ?? this.speed
 
-    if (this.#ttsSource instanceof TtsPipeline) {
-      yield * this.#ttsSource.stream(clauseText, { voice, speed, signal })
-      return
-    }
-
-    if (this.#ttsSource instanceof KokoroModel) {
-      yield * synthesizeStream(clauseText, {
-        modelInstance: this.#ttsSource,
-        voice,
-        speed,
-        signal
-      })
-      return
-    }
-
-    if (typeof this.#ttsSource === 'function') {
-      yield * this.#ttsSource(clauseText, { voice, speed, signal })
-      return
-    }
-
-    if (this.#ttsSource !== null && typeof this.#ttsSource === 'object') {
+    if (this.#ttsSource !== null && (typeof this.#ttsSource === 'object' || typeof this.#ttsSource === 'function')) {
       if (typeof this.#ttsSource.synthesizeStream === 'function') {
         yield * this.#ttsSource.synthesizeStream(clauseText, { voice, speed, signal })
         return
@@ -353,9 +341,22 @@ export class VoiceSession extends EventEmitter {
         yield * this.#ttsSource.stream(clauseText, { voice, speed, signal })
         return
       }
+      if (isTtsModel(this.#ttsSource)) {
+        yield * synthesizeStream(clauseText, {
+          modelInstance: this.#ttsSource,
+          voice,
+          speed,
+          signal
+        })
+        return
+      }
+      if (typeof this.#ttsSource === 'function') {
+        yield * this.#ttsSource(clauseText, { voice, speed, signal })
+        return
+      }
       throw new MLXError(
         ERR_CODES.INVALID_ARG,
-        'VoiceSession tts option must be a synthesizeStream function, TtsPipeline, KokoroModel, or { stream }'
+        'VoiceSession tts option must be a synthesizeStream function, TtsPipeline, TTS model, or { stream }'
       )
     }
 
@@ -403,14 +404,59 @@ export class VoiceSession extends EventEmitter {
     return payload
   }
 
-  async #speakClauses (turnId, clauses, ttsOptions, signal, collectedChunks) {
-    for (let i = 0; i < clauses.length; i++) {
-      const clause = clauses[i]
-      this.#setState('speaking')
-      for await (const step of this.#synthesizeClauseStream(clause, ttsOptions, signal)) {
-        const delivered = await this.#deliverAudioChunk(turnId, step, signal)
+  async * #iterateSynthesizedClauses (clauseSource, ttsOptions, signal) {
+    for await (const clause of clauseSource) {
+      if (signal.aborted) return
+      yield * this.#synthesizeClauseStream(clause, ttsOptions, signal)
+    }
+  }
+
+  async #speakClauses (turnId, clauseSource, ttsOptions, signal, collectedChunks) {
+    const iterator = this.#iterateSynthesizedClauses(clauseSource, ttsOptions, signal)[Symbol.asyncIterator]()
+    let nextPromise = null
+    try {
+      let current = await iterator.next()
+      while (!current.done) {
+        this.#setState('speaking')
+        nextPromise = iterator.next()
+        nextPromise.catch(Boolean)
+        const delivered = await this.#deliverAudioChunk(turnId, current.value, signal)
         collectedChunks.push(delivered)
-        if (signal.aborted) return
+        if (signal.aborted) break
+        const pending = nextPromise
+        nextPromise = null
+        current = await pending
+      }
+    } finally {
+      if (nextPromise !== null) {
+        await nextPromise.catch(Boolean)
+      }
+      await iterator.return()
+    }
+  }
+
+  async * #clausesFromTurnStream (turnId, turnReply, signal, acc) {
+    let pendingBuf = ''
+    for await (const rawDelta of turnReply) {
+      if (signal.aborted) {
+        break
+      }
+      const delta = String(rawDelta ?? '')
+      if (delta.length === 0) continue
+      acc.responseText += delta
+      pendingBuf += delta
+      this.emit('responsechunk', { turnId, delta })
+
+      const { clauses, remaining } = extractSpeakableClauses(pendingBuf, false)
+      pendingBuf = remaining
+      for (let i = 0; i < clauses.length; i++) {
+        yield clauses[i]
+      }
+    }
+    if (!signal.aborted) {
+      const { clauses } = extractSpeakableClauses(pendingBuf, true)
+      for (let i = 0; i < clauses.length; i++) {
+        yield clauses[i]
       }
     }
   }
@@ -516,30 +562,15 @@ export class VoiceSession extends EventEmitter {
           await this.#speakClauses(turnId, clauses, {}, signal, audioChunks)
         }
       } else if (isAsyncOrSyncIterable(turnReply)) {
-        let pendingBuf = ''
-        for await (const rawDelta of turnReply) {
-          if (signal.aborted) {
-            break
-          }
-          const delta = String(rawDelta ?? '')
-          if (delta.length === 0) continue
-          responseText += delta
-          pendingBuf += delta
-          this.emit('responsechunk', { turnId, delta })
-
-          const { clauses, remaining } = extractSpeakableClauses(pendingBuf, false)
-          pendingBuf = remaining
-          if (clauses.length > 0) {
-            await this.#speakClauses(turnId, clauses, {}, signal, audioChunks)
-          }
-        }
-        if (!signal.aborted) {
-          const { clauses } = extractSpeakableClauses(pendingBuf, true)
-          if (clauses.length > 0) {
-            await this.#speakClauses(turnId, clauses, {}, signal, audioChunks)
-          }
-        }
-        responseText = responseText.trim()
+        const streamAcc = { responseText: '' }
+        await this.#speakClauses(
+          turnId,
+          this.#clausesFromTurnStream(turnId, turnReply, signal, streamAcc),
+          {},
+          signal,
+          audioChunks
+        )
+        responseText = streamAcc.responseText.trim()
       }
 
       const interrupted = signal.aborted
@@ -701,13 +732,137 @@ export class VoiceSession extends EventEmitter {
     return this.close()
   }
 
+  async closeAsync () {
+    if (this.#disposed) {
+      return false
+    }
+    this.#abortActiveTurn('close')
+    await this.#turnChain
+    return this.close()
+  }
+
   [Symbol.dispose] () {
     this.close()
+  }
+
+  async [Symbol.asyncDispose] () {
+    await this.closeAsync()
   }
 }
 
 export function createVoiceSession (options = {}) {
   return new VoiceSession(options)
+}
+
+function concatUint8 (a, b) {
+  if (a.length === 0) return b
+  const out = new Uint8Array(a.length + b.length)
+  out.set(a, 0)
+  out.set(b, a.length)
+  return out
+}
+
+function decodeWavStreamChunk (rawChunk, wavState, targetSampleRate) {
+  if (rawChunk instanceof Float32Array) {
+    return rawChunk
+  }
+  if (!(rawChunk instanceof Uint8Array || ArrayBuffer.isView(rawChunk))) {
+    throw new MLXError(
+      ERR_CODES.INVALID_ARG,
+      'runDuplexStream() iterable chunks must be Float32Array or Uint8Array/Buffer'
+    )
+  }
+
+  let bytes = new Uint8Array(rawChunk.buffer, rawChunk.byteOffset, rawChunk.byteLength)
+
+  if (!wavState.headerDone) {
+    wavState.headerBuf = concatUint8(wavState.headerBuf, bytes)
+    const h = wavState.headerBuf
+    if (h.length < 12) {
+      return new Float32Array(0)
+    }
+    const riff = String.fromCharCode(h[0], h[1], h[2], h[3])
+    const wave = String.fromCharCode(h[8], h[9], h[10], h[11])
+    if (riff !== 'RIFF' || wave !== 'WAVE') {
+      throw new MLXError(ERR_CODES.IO, 'runDuplexStream() invalid RIFF/WAVE header on wav stream')
+    }
+
+    const view = new DataView(h.buffer, h.byteOffset, h.byteLength)
+    let cursor = 12
+    let fmt = null
+
+    while (cursor + 8 <= h.length) {
+      const tag = String.fromCharCode(h[cursor], h[cursor + 1], h[cursor + 2], h[cursor + 3])
+      const size = view.getUint32(cursor + 4, true)
+      if (tag === 'data') {
+        if (fmt === null) {
+          throw new MLXError(ERR_CODES.IO, 'runDuplexStream() encountered WAV "data" chunk before "fmt "')
+        }
+        wavState.fmt = fmt
+        wavState.dataRemaining = size
+        wavState.headerDone = true
+        bytes = h.subarray(cursor + 8)
+        wavState.headerBuf = new Uint8Array(0)
+        break
+      }
+
+      const nextCursor = cursor + 8 + size + (size & 1)
+      if (nextCursor > h.length) {
+        return new Float32Array(0)
+      }
+
+      if (tag === 'fmt ') {
+        const formatTag = size >= 16 ? view.getUint16(cursor + 8, true) : 0
+        const channels = size >= 16 ? view.getUint16(cursor + 10, true) : 0
+        const sampleRate = size >= 16 ? view.getUint32(cursor + 12, true) : 0
+        const bitsPerSample = size >= 16 ? view.getUint16(cursor + 22, true) : 0
+        const validEncoding =
+          (formatTag === 1 && bitsPerSample === 16) ||
+          (formatTag === 3 && bitsPerSample === 32)
+        if (channels < 1 || sampleRate < 1 || !validEncoding) {
+          throw new MLXError(
+            ERR_CODES.INVALID_DTYPE,
+            'runDuplexStream() wav stream requires 16-bit PCM or 32-bit IEEE float RIFF/WAVE'
+          )
+        }
+        fmt = { formatTag, channels, sampleRate, bitsPerSample }
+      }
+      cursor = nextCursor
+    }
+
+    if (!wavState.headerDone) {
+      return new Float32Array(0)
+    }
+  }
+
+  const merged = concatUint8(wavState.carry, bytes)
+  const cappedLen = Math.min(merged.length, wavState.dataRemaining)
+  const { fmt } = wavState
+  const bytesPerSample = fmt.bitsPerSample >>> 3
+  const frameBytes = fmt.channels * bytesPerSample
+  const usable = cappedLen - (cappedLen % frameBytes)
+  wavState.carry = merged.slice(usable, cappedLen)
+  wavState.dataRemaining -= usable
+
+  const numFrames = usable / frameBytes
+  if (numFrames === 0) {
+    return new Float32Array(0)
+  }
+
+  const dv = new DataView(merged.buffer, merged.byteOffset, usable)
+  const mono = new Float32Array(numFrames)
+  const invCh = 1 / fmt.channels
+  let p = 0
+  for (let f = 0; f < numFrames; f++) {
+    let acc = 0
+    for (let c = 0; c < fmt.channels; c++, p += bytesPerSample) {
+      acc += fmt.formatTag === 3 ? dv.getFloat32(p, true) : (dv.getInt16(p, true) / 32768)
+    }
+    mono[f] = acc * invCh
+  }
+  return fmt.sampleRate === targetSampleRate
+    ? mono
+    : resample(mono, fmt.sampleRate, targetSampleRate)
 }
 
 function coerceAudioChunkToFloat32 (rawChunk, inputFormat, carryRef) {
@@ -722,14 +877,7 @@ function coerceAudioChunkToFloat32 (rawChunk, inputFormat, carryRef) {
   }
 
   const bytes = new Uint8Array(rawChunk.buffer, rawChunk.byteOffset, rawChunk.byteLength)
-  const merged = carryRef.bytes.length > 0
-    ? (() => {
-        const buf = new Uint8Array(carryRef.bytes.length + bytes.length)
-        buf.set(carryRef.bytes, 0)
-        buf.set(bytes, carryRef.bytes.length)
-        return buf
-      })()
-    : bytes
+  const merged = concatUint8(carryRef.bytes, bytes)
 
   const bytesPerSample = inputFormat === 's16le' ? 2 : 4
   const usableBytes = merged.length - (merged.length % bytesPerSample)
@@ -763,10 +911,10 @@ export async function runDuplexStream (audioIterable, options = {}) {
   }
   const opts = assertPlainOptions(options, 'runDuplexStream')
   const inputFormat = opts.inputFormat === undefined ? 'f32le' : opts.inputFormat
-  if (inputFormat !== 'f32le' && inputFormat !== 's16le') {
+  if (inputFormat !== 'f32le' && inputFormat !== 's16le' && inputFormat !== 'wav') {
     throw new MLXError(
       ERR_CODES.INVALID_ARG,
-      `runDuplexStream() inputFormat must be "f32le" or "s16le", received "${String(inputFormat)}"`
+      `runDuplexStream() inputFormat must be "f32le", "s16le", or "wav", received "${String(inputFormat)}"`
     )
   }
 
@@ -787,10 +935,19 @@ export async function runDuplexStream (audioIterable, options = {}) {
   session.on('bargein', onBarge)
 
   const carryRef = { bytes: new Uint8Array(0) }
+  const wavState = {
+    headerDone: false,
+    headerBuf: new Uint8Array(0),
+    carry: new Uint8Array(0),
+    fmt: null,
+    dataRemaining: 0
+  }
 
   try {
     for await (const rawChunk of audioIterable) {
-      const pcm = coerceAudioChunkToFloat32(rawChunk, inputFormat, carryRef)
+      const pcm = inputFormat === 'wav'
+        ? decodeWavStreamChunk(rawChunk, wavState, session.sampleRate)
+        : coerceAudioChunkToFloat32(rawChunk, inputFormat, carryRef)
       if (pcm.length > 0) {
         await session.pushAudio(pcm)
       }
@@ -798,6 +955,10 @@ export async function runDuplexStream (audioIterable, options = {}) {
       if (opts.yieldBetweenChunks === true) {
         await new Promise(resolve => setImmediate(resolve))
       }
+    }
+
+    if (inputFormat === 'wav' && !wavState.headerDone && wavState.headerBuf.length > 0) {
+      throw new MLXError(ERR_CODES.IO, 'runDuplexStream() truncated WAV stream header')
     }
 
     await session.flush()

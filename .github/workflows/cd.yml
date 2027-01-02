@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build-test-release:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 20
     permissions:
       contents: write
@@ -39,8 +39,15 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Enforce zero coverage-ignore pragmas
+        run: |
+          if grep -rnE 'c8 ignore|v8 ignore|istanbul ignore|node:coverage' packages seo test examples scripts; then
+            echo "Forbidden coverage-ignore pragma detected!" >&2
+            exit 1
+          fi
+
       - name: Run unit + Metal GPU test suites with 100% LCOV coverage gate
-        run: npm test
+        run: npm run test:coverage
 
       - name: Upload coverage to Coveralls
         if: hashFiles('lcov.info') != ''
@@ -60,31 +67,20 @@ jobs:
       - name: Verify npm tarball payloads across all workspaces
         run: npm run pack:check
 
+      - name: Verify workspace version & canonical metadata sync
+        run: node scripts/version.js --check
+
       - name: Topological OIDC npm publish & GitHub release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_SHA: ${{ github.sha }}
         run: |
-          WORKSPACES=(
-            "packages/audio"
-            "packages/vad"
-            "packages/stt"
-            "packages/tts"
-            "packages/voice"
-            "seo/whisper"
-            "seo/moonshine"
-            "seo/transcribe"
-            "seo/metal-stt"
-            "seo/kokoro"
-            "seo/say"
-            "seo/metal-tts"
-          )
-
           TARBALLS=()
           STABLE_VERSION=""
 
-          for dir in "${WORKSPACES[@]}"; do
+          while IFS= read -r dir; do
+            [[ -z "$dir" ]] && continue
             NAME=$(jq -r .name "$dir/package.json")
             VER=$(jq -r .version "$dir/package.json")
 
@@ -115,7 +111,7 @@ jobs:
             else
               echo "$NAME@$VER ($dir) is already published on npm. Skipping."
             fi
-          done
+          done < <(node scripts/version.js --topo)
 
           if [[ -n "$STABLE_VERSION" ]] && [[ ${#TARBALLS[@]} -gt 0 ]]; then
             TAG="v${STABLE_VERSION}"

@@ -1,9 +1,9 @@
 {
   "name": "mlx-kokoro",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Apple Silicon Kokoro-82M neural text-to-speech facade and CLI for Node.js, powered by mlx-tts, mlx-nn, and mlx-core.",
   "license": "MIT",
-  "author": "Ivo von Putzer Reibegg",
+  "author": "Ivo von Putzer Reibegg <ivo.putzer@gmail.com> (https://github.com/ivoputzer)",
   "type": "module",
   "main": "./index.js",
   "types": "./index.d.ts",
@@ -52,6 +52,6 @@
     "metal"
   ],
   "dependencies": {
-    "mlx-tts": "^0.3.0"
+    "mlx-tts": "^0.4.0"
   }
 }

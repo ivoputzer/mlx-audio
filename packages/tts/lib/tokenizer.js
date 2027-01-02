@@ -6,8 +6,8 @@ export const KOKORO_PAD_TOKEN_ID = 0
 export const MAX_KOKORO_PHONEMES = 510
 
 const PAD_SYMBOL = '$'
-const PUNCTUATION = ';:,.!?¡¿—…"«»\u201C\u201D '
-const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+const PUNCTUATION = ';:,.!?¡¿—…"()\u201C\u201D '
+const LETTERS = '\u0303ʣʥʦʨᵝꭧAIJKLMNOPQRSTUVWXY\u1D4Aabcdefghijklmnopqrstuvwxyz'
 const LETTERS_IPA = "ɑɐɒæɓʙβɔɕçɗɖðʤəɘɚɛɜɝɞɟʄɡɠɢʛɦɧħɥʜɨɪʝɭɬɫɮʟɱɯɰŋɳɲɴøɵɸθœɶʘɹɺɾɻʀʁɽʂʃʈʧʉʊʋⱱʌɣɤʍχʎʏʑʐʒʔʡʕʢǀǁǂǃˈˌːˑʼʴʰʱʲʷˠˤ˞↓↑→↗↘'̩'ᵻ"
 
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])

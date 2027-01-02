@@ -23,6 +23,7 @@ export {
 
 export {
   ENGLISH_LEXICON,
+  clearPhonemizerCache,
   numberToWords,
   normalizeText,
   phonemizeWordByRules,
@@ -54,7 +55,13 @@ export {
 } from './lib/kokoro.js'
 
 export {
+  VoicePrompt,
   TtsPipeline,
+  isTtsModel,
+  registerTtsModel,
+  unregisterTtsModel,
+  listTtsModelTypes,
+  resolveTtsModelType,
   loadTtsModel,
   synthesizeStream,
   synthesizeKokoro,

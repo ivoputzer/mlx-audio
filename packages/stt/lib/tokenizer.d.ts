@@ -62,6 +62,9 @@ export declare function resolveLanguageCode (language: string): string
 /** Returns the bijective GPT-2 byte (`0..255`) <-> Unicode character lookup tables. */
 export declare function bytesToUnicode (): BytesToUnicodeMap
 
+/** Releases cached built-in GPT-2 / multilingual Whisper BPE merge tables from memory. */
+export declare function clearWhisperTokenizerCache (): void
+
 /**
  * Zero-dependency Whisper GPT-2 byte-level BPE & timestamp tokenizer supporting Hugging Face `tokenizer.json`,
  * `vocab.json` + `merges.txt`, and `mlx-community/whisper-*` fallback checkpoints.

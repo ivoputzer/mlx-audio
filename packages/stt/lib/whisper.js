@@ -448,6 +448,10 @@ export class WhisperDecoderCache {
   [Symbol.dispose] () {
     this.dispose()
   }
+
+  async [Symbol.asyncDispose] () {
+    this.dispose()
+  }
 }
 
 export class MultiHeadCrossAttention extends Module {
@@ -842,6 +846,10 @@ export class Whisper extends Module {
       return this.decoder(tokens, xa)
     })
   }
+
+  async [Symbol.asyncDispose] () {
+    this.dispose()
+  }
 }
 
 export async function loadWhisper (repoOrPath, options = {}) {
@@ -907,4 +915,9 @@ export async function loadWhisper (repoOrPath, options = {}) {
     model.dispose()
     throw err
   }
+}
+
+export async function * transcribeStream (audioOrIterable, options = {}) {
+  const { transcribeStream: runStream } = await import('./transcribe.js')
+  yield * runStream(audioOrIterable, options)
 }

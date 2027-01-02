@@ -6,6 +6,7 @@ import { describe, it, before, after } from 'node:test'
 import {
   MLXError,
   array,
+  asyncTidy,
   clearCache,
   isfinite,
   max,
@@ -280,24 +281,50 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
         using from2d = await loadVoice(vBella, 'af_bella', { styleDim: 16 })
         using from3d = await loadVoice(vHeart, 'af_heart', { styleDim: 16 })
         using fromF32 = await loadVoice(new Float32Array(64).fill(0.25), 'custom', { styleDim: 16 })
+        using fromF16 = await loadVoice(new Float16Array(64).fill(0.25), 'custom16', { styleDim: 16 })
         assert.deepEqual(from1d.shape, [1, 1, 32])
         assert.deepEqual(from2d.shape, [2, 1, 32])
         assert.deepEqual(from3d.shape, [1, 1, 32])
         assert.deepEqual(fromF32.shape, [2, 1, 32])
+        assert.deepEqual(fromF16.shape, [2, 1, 32])
+        assert.equal(fromF16.dtype, 'float16')
       }
 
       using loadedHeart = await loadVoice(tmpDir, 'af_heart', { styleDim: 16 })
       using loadedBella = await loadVoice(tmpDir, 'af_bella', { styleDim: 16 })
       using loadedAdam = await loadVoice(tmpDir, 'am_adam', { styleDim: 16 })
       using loadedDirectFile = await loadVoice(path.join(tmpDir, 'af_bella.safetensors'), 'af_bella', { styleDim: 16 })
+      using loadedViaVoicePath = await loadVoice('ignored', 'af_bella', {
+        styleDim: 16,
+        voicePath: path.join(tmpDir, 'af_bella.safetensors')
+      })
+      using loadedViaVoiceDir = await loadVoice('ignored', 'af_heart', {
+        styleDim: 16,
+        voiceDir: tmpDir
+      })
       assert.deepEqual(loadedHeart.shape, [1, 1, 32])
       assert.deepEqual(loadedBella.shape, [2, 1, 32])
       assert.deepEqual(loadedAdam.shape, [1, 1, 32])
       assert.deepEqual(loadedDirectFile.shape, [2, 1, 32])
+      assert.deepEqual(loadedViaVoicePath.shape, [2, 1, 32])
+      assert.deepEqual(loadedViaVoiceDir.shape, [1, 1, 32])
+
+      // Verify `~` and `~/...` home expansion before file check in loadVoice
+      const prevHome = process.env.HOME
+      process.env.HOME = tmpDir
+      try {
+        using tildeFile = await loadVoice('~/af_bella.safetensors', 'af_bella', { styleDim: 16 })
+        using tildeDir = await loadVoice('~', 'af_heart', { styleDim: 16 })
+        assert.deepEqual(tildeFile.shape, [2, 1, 32])
+        assert.deepEqual(tildeDir.shape, [1, 1, 32])
+      } finally {
+        if (prevHome === undefined) delete process.env.HOME
+        else process.env.HOME = prevHome
+      }
 
       using blended = blendVoices(
         { af_heart: 0.6, am_adam: 0.4, ignored: 0 },
-        { af_heart: loadedHeart, am_adam: new Float32Array(32).fill(2.0), ignored: loadedAdam },
+        { af_heart: loadedHeart, am_adam: new Float16Array(32).fill(2.0), ignored: loadedAdam },
         { styleDim: 16 }
       )
       assert.deepEqual(blended.shape, [1, 1, 32])
@@ -452,19 +479,36 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
       {
         using mV1 = await loadKokoro(v1Dir, { foldWeightNorm: false })
         assert.equal(mV1.decoder.F0_conv.isFolded, false)
+        assert.equal(mV1.dtype, 'float32')
         using mW = await loadKokoro(wDir, { dtype: 'float16' })
         assert.equal(mW.decoder.F0_conv.isFolded, true)
-        using mBf16 = await loadKokoro(wDir, { dtype: 'bfloat16' })
-        assert.equal(mBf16.decoder.F0_conv.weight.dtype, 'bfloat16')
-        const bf16Pcm = await mBf16.synthesizePhonemes('həlˈoʊ', {
-          voice: new Float32Array(64).fill(0.15)
-        })
-        assert.ok(bf16Pcm.length > 0 && bf16Pcm.every(Number.isFinite))
+        assert.equal(mW.dtype, 'float16')
+
+        // Save pre-folded BF16 checkpoint and reload WITHOUT explicit { dtype } -> reflects 'bfloat16' & strict-loads folded weights!
+        const foldedBf16Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mlx-kokoro-folded-bf16-'))
+        try {
+          using mBf16 = await loadKokoro(wDir, { dtype: 'bfloat16', voiceDir: tmpDir })
+          assert.equal(mBf16.dtype, 'bfloat16')
+          assert.equal(mBf16.decoder.F0_conv.weight.dtype, 'bfloat16')
+          fs.writeFileSync(path.join(foldedBf16Dir, 'config.json'), JSON.stringify(MINI_KOKORO_CFG))
+          await saveWeights(mBf16, path.join(foldedBf16Dir, 'model.safetensors'))
+
+          using reloadedFolded = await loadKokoro(foldedBf16Dir, {
+            voicePath: path.join(tmpDir, 'voices', 'af_heart.safetensors')
+          })
+          assert.equal(reloadedFolded.dtype, 'bfloat16')
+          assert.equal(reloadedFolded.decoder.F0_conv.isFolded, true)
+          const foldedPcm = await reloadedFolded.synthesizePhonemes('həlˈoʊ')
+          assert.ok(foldedPcm.length > 0 && foldedPcm.every(Number.isFinite))
+        } finally {
+          fs.rmSync(foldedBf16Dir, { recursive: true, force: true })
+        }
       }
 
       {
         using qModel = await loadKokoro(q4Dir)
         assert.ok(qModel.bert_encoder instanceof QuantizedLinear)
+        assert.equal(qModel.dtype, 'float32')
         const qPcm = await qModel.synthesizePhonemes('həlˈoʊ', {
           voice: new Float32Array(64).fill(0.15)
         })
@@ -472,6 +516,7 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
         assert.ok(qPcm.every(Number.isFinite))
 
         using qBf16 = await loadKokoro(q4Dir, { dtype: 'bfloat16' })
+        assert.equal(qBf16.dtype, 'bfloat16')
         const qBf16Pcm = await qBf16.synthesizePhonemes('həlˈoʊ', {
           voice: new Float32Array(64).fill(0.15)
         })
@@ -529,6 +574,81 @@ describe('mlx-tts Kokoro-82M Architecture, ISTFTNet Vocoder, Sanitizer & Voicepa
         assert.ok(defaultVoicePcm.length > 0)
         using loadedDefaultVoice = await loaded.getVoice()
         assert.equal(loadedDefaultVoice.ndim, 3)
+
+        // Caller disposal of getVoice() result + asyncTidy() scoping + concurrent getVoice() deduplication never corrupts _voiceCache
+        using freshCacheModel = await loadKokoro(tmpDir)
+        await asyncTidy(async () => {
+          const [c1, c2] = await Promise.all([
+            freshCacheModel.getVoice('af_heart'),
+            freshCacheModel.getVoice('af_heart')
+          ])
+          c1.dispose()
+          c2.dispose()
+        })
+        const postAsyncTidyPcm = await freshCacheModel.synthesizePhonemes('hˈaɪ', { voice: 'af_heart' })
+        assert.ok(postAsyncTidyPcm.length > 0)
+        using transientDirect = await freshCacheModel.getVoice(new Float16Array(64).fill(0.1))
+        assert.equal(transientDirect.ndim, 3)
+
+        // VoicePrompt protocol on KokoroModel (named + custom label + metadata + synthesizeChunk fallback)
+        await using namedPrompt = await freshCacheModel.encodeVoicePrompt('af_heart', {
+          refText: 'reference transcript',
+          metadata: { speaker: 'heart' }
+        })
+        assert.equal(namedPrompt.modelType, 'kokoro')
+        assert.equal(namedPrompt.voice, 'af_heart')
+        assert.equal(namedPrompt.refText, 'reference transcript')
+        assert.deepEqual(namedPrompt.metadata, { speaker: 'heart' })
+        const chunkDirect = await freshCacheModel.synthesizeChunk({ text: 'Hi!' }, { voice: namedPrompt })
+        assert.ok(chunkDirect.audio.length > 0)
+
+        using customPrompt = await freshCacheModel.encodeVoicePrompt(new Float16Array(64).fill(0.2), {
+          label: 'cloned_fp16'
+        })
+        assert.equal(customPrompt.voice, 'cloned_fp16')
+        using unlabeledPrompt = await freshCacheModel.encodeVoicePrompt(new Float16Array(64).fill(0.2))
+        assert.equal(unlabeledPrompt.voice, 'custom')
+
+        using emptyPrompt = await freshCacheModel.encodeVoicePrompt()
+        assert.equal(emptyPrompt.voice, DEFAULT_KOKORO_VOICE)
+
+        const badPrompt = new (namedPrompt.constructor)({ voice: 'bad', embedding: null })
+        await assert.rejects(
+          () => freshCacheModel.synthesizePhonemes('hˈaɪ', { voice: badPrompt }),
+          MLXError
+        )
+        const emptyChunkRes = await freshCacheModel.synthesizeChunk({}, { voice: 'af_heart' })
+        assert.equal(emptyChunkRes.audio.length, 0)
+        assert.equal(freshCacheModel.splitText('Hi.').length, 1)
+        using pathOnlyModel = new KokoroModel(MINI_KOKORO_CFG, {
+          voicePath: path.join(tmpDir, 'voices', 'af_heart.safetensors')
+        })
+        using pathOnlyVoice = await pathOnlyModel.getVoice('af_heart')
+        assert.equal(pathOnlyVoice.ndim, 3)
+        await assert.rejects(() => freshCacheModel.getVoice('af_heart', null), MLXError)
+
+        // Symbol.asyncDispose & AbortSignal cancellation on KokoroModel.synthesizePhonemes
+        {
+          await using asyncKokoro = new KokoroModel(MINI_KOKORO_CFG)
+          assert.equal(asyncKokoro.disposed, false)
+        }
+        await assert.rejects(
+          () => freshCacheModel.synthesizePhonemes('hˈaɪ', { voice: 'af_heart', signal: 'bad' }),
+          MLXError
+        )
+        const preAbortedKokoro = new AbortController()
+        preAbortedKokoro.abort()
+        await assert.rejects(
+          () => freshCacheModel.synthesizePhonemes('hˈaɪ', { voice: 'af_heart', signal: preAbortedKokoro.signal }),
+          MLXError
+        )
+        const midAbortedKokoro = new AbortController()
+        const midSynthPromise = freshCacheModel.synthesizePhonemes('həlˈoʊ wˈɜɹld', {
+          voice: 'af_heart',
+          signal: midAbortedKokoro.signal
+        })
+        midAbortedKokoro.abort()
+        await assert.rejects(() => midSynthPromise, MLXError)
 
         using rawStyleTensor = array(new Float32Array(64).fill(0.3), [64])
         const resEmptyIpa = await synthesize('@@@', {

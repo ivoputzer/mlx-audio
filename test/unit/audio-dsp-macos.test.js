@@ -196,6 +196,35 @@ describe('mlx-audio DSP & macOS media I/O bridge', () => {
         () => loadAudio(m4aPath, { execFileImpl: mockExecFailEmptyStderr }),
         err => err instanceof MLXError && err.message.includes('generic afconvert error')
       )
+
+      // 7. loadAudio AbortSignal validation, pre-abort, and mid-afconvert abort with child.kill & temp cleanup
+      await assert.rejects(() => loadAudio(m4aPath, { signal: 'bad' }), MLXError)
+      await assert.rejects(
+        () => loadAudio(m4aPath, { signal: AbortSignal.abort() }),
+        err => err instanceof MLXError && err.message.includes('aborted before start')
+      )
+
+      const loadAc = new AbortController()
+      let afconvertKilled = null
+      let abortedTmpWav = null
+      const mockExecAbort = (_bin, args, _opts, cb) => {
+        abortedTmpWav = args[5]
+        fs.writeFileSync(abortedTmpWav, 'in-progress')
+        queueMicrotask(() => {
+          loadAc.abort()
+          // Late callback after abort is safely ignored
+          cb(null, '', '')
+        })
+        return {
+          kill: sig => { afconvertKilled = sig }
+        }
+      }
+      await assert.rejects(
+        () => loadAudio(m4aPath, { signal: loadAc.signal, execFileImpl: mockExecAbort }),
+        err => err instanceof MLXError && err.message.includes('afconvert aborted')
+      )
+      assert.equal(afconvertKilled, 'SIGTERM')
+      assert.equal(fs.existsSync(abortedTmpWav), false)
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
@@ -211,6 +240,44 @@ describe('mlx-audio DSP & macOS media I/O bridge', () => {
       () => playAudio(new Float32Array([0.1, -0.1]), { signal: preAborted }),
       err => err instanceof MLXError && err.message.includes('aborted before start')
     )
+
+    // Abort firing during async saveWav() prevents spawning afplay and cleans up temp WAV
+    let spawnedAfterSaveAbort = false
+    const duringSaveAc = new AbortController()
+    const playDuringSavePromise = playAudio(new Float32Array(64).fill(0.1), {
+      signal: duringSaveAc.signal,
+      spawnImpl: () => {
+        spawnedAfterSaveAbort = true
+        const c = new EventEmitter()
+        c.kill = () => {}
+        return c
+      }
+    })
+    duringSaveAc.abort()
+    await assert.rejects(
+      () => playDuringSavePromise,
+      err => err instanceof MLXError && err.message.includes('playback aborted')
+    )
+    assert.equal(spawnedAfterSaveAbort, false)
+
+    // Process SIGINT / SIGTERM during active afplay kills child cleanly
+    for (const sigName of ['SIGINT', 'SIGTERM']) {
+      let sigKilled = null
+      const spawnOnProcSig = () => {
+        const child = new EventEmitter()
+        child.kill = sig => {
+          sigKilled = sig
+          queueMicrotask(() => child.emit('close', null))
+        }
+        queueMicrotask(() => process.emit(sigName))
+        return child
+      }
+      await assert.rejects(
+        () => playAudio('/tmp/example.wav', { signal: null, spawnImpl: spawnOnProcSig }),
+        err => err instanceof MLXError && err.message.includes('playback aborted')
+      )
+      assert.equal(sigKilled, 'SIGTERM')
+    }
 
     // Successful Float32Array playback verifies temp WAV exists during playback and is deleted in finally
     let playedPath = null

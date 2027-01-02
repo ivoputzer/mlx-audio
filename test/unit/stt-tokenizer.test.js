@@ -9,10 +9,12 @@ import {
   WHISPER_LANGUAGES,
   WhisperTokenizer,
   bytesToUnicode,
+  clearWhisperTokenizerCache,
   resolveLanguageCode,
   version
 } from 'mlx-stt'
 import * as tokSubpath from 'mlx-stt/tokenizer'
+import * as whisperFacade from 'mlx-whisper'
 
 describe('mlx-stt Whisper byte-level BPE & timestamp tokenizer', () => {
   it('exposes matching barrel and subpath exports and 100 Whisper language codes', () => {
@@ -22,6 +24,10 @@ describe('mlx-stt Whisper byte-level BPE & timestamp tokenizer', () => {
     assert.equal(tokSubpath.WHISPER_LANGUAGES, WHISPER_LANGUAGES)
     assert.equal(tokSubpath.resolveLanguageCode, resolveLanguageCode)
     assert.equal(tokSubpath.bytesToUnicode, bytesToUnicode)
+    assert.equal(tokSubpath.clearWhisperTokenizerCache, clearWhisperTokenizerCache)
+    assert.equal(whisperFacade.clearWhisperTokenizerCache, clearWhisperTokenizerCache)
+    assert.equal(typeof whisperFacade.extractWhisperWordTimestamps, 'function')
+    assert.equal(typeof whisperFacade.dtw, 'function')
 
     assert.equal(Object.keys(WHISPER_LANGUAGES).length, 100)
     assert.equal(resolveLanguageCode('en'), 'en')
@@ -82,6 +88,9 @@ describe('mlx-stt Whisper byte-level BPE & timestamp tokenizer', () => {
 
     const tokEnCached = WhisperTokenizer.fromPretrained(null, { n_vocab: 51864 })
     assert.equal(tokEnCached.decode(tokEnCached.encode(phrase)), phrase)
+    clearWhisperTokenizerCache()
+    const tokAfterClear = WhisperTokenizer.fromPretrained(null, { n_vocab: 51864 })
+    assert.equal(tokAfterClear.decode(tokAfterClear.encode(phrase)), phrase)
 
     // 4. Miniature synthetic checkpoint (n_vocab = 512)
     const tokMini = new WhisperTokenizer({ config: { n_vocab: 512, isMultilingual: true } })
@@ -166,10 +175,21 @@ describe('mlx-stt Whisper byte-level BPE & timestamp tokenizer', () => {
     const t2 = tok.timestampToToken(2.5)
     assert.equal(tok.tokenToTimestamp(t1), 1.24)
 
-    // Unknown token ID & non-byte custom token character coverage
+    // Unknown token ID & non-byte custom token character + RegExp.escape custom addedTokens coverage
     baseVocab['Ω'] = 261
-    const tokExtra = new WhisperTokenizer({ vocab: baseVocab, config: { n_vocab: 600 } })
+    const tokExtra = new WhisperTokenizer({
+      vocab: baseVocab,
+      config: { n_vocab: 600 },
+      addedTokens: [
+        { id: 610, content: '[NOISE]', special: true },
+        { id: 611, content: '(C++)', special: true }
+      ]
+    })
     assert.equal(tokExtra.decode([999999, 261]), 'Ω')
+    const customSpecIds = tokExtra.encode('hi [NOISE] (C++)!', { allowSpecial: true })
+    assert.ok(customSpecIds.includes(610))
+    assert.ok(customSpecIds.includes(611))
+    assert.equal(tokExtra.decode(customSpecIds, { skipSpecialTokens: true }), 'hi  !')
 
     const tsSeq = [
       tok.sot,

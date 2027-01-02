@@ -5,7 +5,7 @@ export interface PhonemizeOptions {
   phonemes?: boolean
   /** Optional custom word-to-IPA dictionary checked before the built-in English lexicon. */
   lexicon?: Record<string, string> | null
-  /** Run number, currency, abbreviation, and punctuation text normalization (`true` default). */
+  /** Run number, currency, abbreviation, version, unit, and alphanumeric text normalization (`true` default). */
   normalize?: boolean
 }
 
@@ -25,16 +25,19 @@ export interface PhonemeTextChunk {
   phonemes: string
 }
 
+/** Releases the lazily unpacked in-memory English pronunciation lexicon and lookup cache. */
+export declare function clearPhonemizerCache (): void
+
 /** Converts a finite JS integer into spoken English cardinal words (`42` -> `'forty two'`). */
 export declare function numberToWords (num: number): string
 
-/** Normalizes numbers, currency, percentages, ordinals, 4-digit years, and English abbreviations for TTS. */
+/** Normalizes numbers, currency, percentages, ordinals, 4-digit years, versions, units, and alphanumeric boundaries for TTS. */
 export declare function normalizeText (text: string): string
 
 /** Deterministic English grapheme-to-IPA fallback rule engine for out-of-vocabulary words. */
 export declare function phonemizeWordByRules (rawWord: string): string
 
-/** Converts English prose (with optional `/.../` inline IPA spans and custom `{ lexicon }`) into Kokoro IPA phonemes. */
+/** Converts English prose (with optional `[text](/ipa/)` or `/.../` inline IPA overrides and custom `{ lexicon }`) into Kokoro IPA phonemes. */
 export declare function phonemize (text: string, options?: PhonemizeOptions): string
 
 /** Splits arbitrary multi-paragraph text on sentence/clause/word boundaries into bounded `<= maxPhonemes` TTS chunks. */

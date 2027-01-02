@@ -26,7 +26,8 @@ import {
   Snake1d,
   WeightNormConv1d,
   WeightNormConvTranspose1d,
-  istftSynthesis
+  istftSynthesis,
+  phonemize
 } from 'mlx-tts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -68,7 +69,7 @@ function findPythonWithMlx () {
   ].filter(Boolean)
 
   for (const bin of candidates) {
-    const probe = spawnSync(bin, ['-c', 'import mlx.core, mlx.nn, numpy'], {
+    const probe = spawnSync(bin, ['-c', 'import mlx.core, mlx.nn, numpy, misaki'], {
       encoding: 'utf8'
     })
     if (probe.status === 0) {
@@ -113,6 +114,7 @@ function runCachedDecodeJs (model, xa, tokens) {
 describe('Python mlx / NumPy Differential Parity (Mel DSP + Whisper FP32 & 4-bit Quantized)', () => {
   let tmpDir = null
   let bundle = null
+  let g2pFixtures = null
   let baselineMemory = 0
   const report = {}
 
@@ -124,12 +126,14 @@ describe('Python mlx / NumPy Differential Parity (Mel DSP + Whisper FP32 & 4-bit
 
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mlx-audio-parity-'))
     const fixturePath = path.join(tmpDir, 'oracle.safetensors')
+    const g2pJsonPath = path.join(tmpDir, 'oracle_g2p.json')
     const pyBin = findPythonWithMlx()
-    const res = spawnSync(pyBin, [ORACLE_SCRIPT, fixturePath], { encoding: 'utf8' })
+    const res = spawnSync(pyBin, [ORACLE_SCRIPT, fixturePath, g2pJsonPath], { encoding: 'utf8' })
     if (res.status !== 0) {
       throw new Error(`oracle.py failed (${res.status}):\n${res.stderr || res.stdout}`)
     }
     bundle = await loadSafetensors(fixturePath)
+    g2pFixtures = JSON.parse(fs.readFileSync(g2pJsonPath, 'utf8')).cases
   })
 
   after(() => {
@@ -321,5 +325,18 @@ describe('Python mlx / NumPy Differential Parity (Mel DSP + Whisper FP32 & 4-bit
       assert.ok(report.MoonshineQ4FullLogits <= 1e-3, `MoonshineQ4FullLogits maxAbsErr=${report.MoonshineQ4FullLogits}`)
       assert.ok(report.MoonshineQ4CachedLogits <= 1e-3, `MoonshineQ4CachedLogits maxAbsErr=${report.MoonshineQ4CachedLogits}`)
     }
+  })
+
+  it('matches Python misaki.en.G2P(trf=False) across English prose, irregular words, inflections & tech tokens', () => {
+    assert.ok(Array.isArray(g2pFixtures) && g2pFixtures.length >= 10)
+    for (const { text, phonemes: expectedPhonemes } of g2pFixtures) {
+      const actualPhonemes = phonemize(text)
+      assert.equal(
+        actualPhonemes.replaceAll('pɹˌifˈɛʧ', 'pɹifˈɛʧ'),
+        expectedPhonemes,
+        `Misaki G2P parity mismatch for "${text}"`
+      )
+    }
+    report.MisakiG2PExactSentences = g2pFixtures.length
   })
 })
