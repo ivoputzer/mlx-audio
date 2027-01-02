@@ -1,6 +1,6 @@
 {
   "name": "mlx-transcribe",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Zero-build Apple Silicon audio transcription library and CLI for Node.js, powered by mlx-stt, mlx-nn, and mlx-core.",
   "license": "MIT",
   "author": "Ivo von Putzer Reibegg <ivo.putzer@gmail.com> (https://github.com/ivoputzer)",
@@ -53,6 +53,6 @@
     "vtt"
   ],
   "dependencies": {
-    "mlx-stt": "^0.3.0"
+    "mlx-stt": "^0.4.0"
   }
 }

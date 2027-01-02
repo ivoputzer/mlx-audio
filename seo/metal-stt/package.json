@@ -1,6 +1,6 @@
 {
   "name": "metal-stt",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Apple Silicon Metal GPU speech-to-text engine and CLI for Node.js, powered by mlx-stt, mlx-nn, and mlx-core.",
   "license": "MIT",
   "author": "Ivo von Putzer Reibegg <ivo.putzer@gmail.com> (https://github.com/ivoputzer)",
@@ -52,6 +52,6 @@
     "transcription"
   ],
   "dependencies": {
-    "mlx-stt": "^0.3.0"
+    "mlx-stt": "^0.4.0"
   }
 }
