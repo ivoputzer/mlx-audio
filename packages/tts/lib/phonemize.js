@@ -1,7 +1,189 @@
+import fs from 'node:fs'
+import zlib from 'node:zlib'
 import { ERR_CODES, MLXError } from 'mlx-core'
 import { KOKORO_DEFAULT_VOCAB } from './tokenizer.js'
 
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const EN_LEXICON_ASSET_URL = new URL('../assets/en_lexicon.bin.br', import.meta.url)
+const UTF8_ENCODER = new TextEncoder()
+
+let builtinLexiconTable = null
+const BUILTIN_LOOKUP_CACHE = new Map()
+
+export function clearPhonemizerCache () {
+  builtinLexiconTable = null
+  BUILTIN_LOOKUP_CACHE.clear()
+}
+
+function getBuiltinLexiconTable () {
+  if (builtinLexiconTable !== null) {
+    return builtinLexiconTable
+  }
+  const buf = zlib.brotliDecompressSync(fs.readFileSync(EN_LEXICON_ASSET_URL))
+  const count = buf.readUInt32LE(4)
+  const blockSize = buf.readUInt16LE(8)
+  const symCount = buf.readUInt16LE(10)
+  const symTable = new Array(symCount)
+  for (let i = 0; i < symCount; i++) {
+    symTable[i] = String.fromCharCode(buf.readUInt16LE(12 + i * 2))
+  }
+
+  const numBlocks = Math.ceil(count / blockSize)
+  let cursor = 12 + symCount * 2
+  const lcpArr = buf.subarray(cursor, cursor + count)
+  cursor += count
+  const sufLenArr = buf.subarray(cursor, cursor + count)
+  cursor += count
+  const sufBase = cursor
+
+  const blockWordOffs = new Uint32Array(numBlocks)
+  let wordBytesTotal = 0
+  for (let i = 0; i < count; i++) {
+    if ((i & (blockSize - 1)) === 0) {
+      blockWordOffs[Math.floor(i / blockSize)] = wordBytesTotal
+    }
+    wordBytesTotal += sufLenArr[i]
+  }
+  cursor += wordBytesTotal
+
+  const psLenArr = buf.subarray(cursor, cursor + count)
+  cursor += count
+  const psBase = cursor
+
+  const blockPsOffs = new Uint32Array(numBlocks)
+  let psBytesTotal = 0
+  for (let i = 0; i < count; i++) {
+    if ((i & (blockSize - 1)) === 0) {
+      blockPsOffs[Math.floor(i / blockSize)] = psBytesTotal
+    }
+    psBytesTotal += psLenArr[i]
+  }
+
+  builtinLexiconTable = Object.freeze({
+    buf,
+    count,
+    blockSize,
+    numBlocks,
+    symTable,
+    lcpArr,
+    sufLenArr,
+    sufBase,
+    blockWordOffs,
+    psLenArr,
+    psBase,
+    blockPsOffs
+  })
+  return builtinLexiconTable
+}
+
+function decodeLexiconPhonemes (buf, symTable, offset, length) {
+  let out = ''
+  for (let i = 0; i < length; i++) {
+    out += symTable[buf[offset + i]]
+  }
+  return out
+}
+
+function lookupBinaryLexicon (word) {
+  const cached = BUILTIN_LOOKUP_CACHE.get(word)
+  if (cached !== undefined) {
+    return cached
+  }
+
+  const table = getBuiltinLexiconTable()
+  const {
+    buf,
+    count,
+    blockSize,
+    numBlocks,
+    symTable,
+    lcpArr,
+    sufLenArr,
+    sufBase,
+    blockWordOffs,
+    psLenArr,
+    psBase,
+    blockPsOffs
+  } = table
+
+  const target = UTF8_ENCODER.encode(word)
+  let lo = 0
+  let hi = numBlocks - 1
+  let block = 0
+
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1
+    const firstIdx = mid * blockSize
+    const aOff = sufBase + blockWordOffs[mid]
+    const aLen = sufLenArr[firstIdx]
+    const minLen = Math.min(target.length, aLen)
+    let cmp = 0
+    for (let j = 0; j < minLen; j++) {
+      const diff = target[j] - buf[aOff + j]
+      if (diff !== 0) {
+        cmp = diff
+        break
+      }
+    }
+    if (cmp === 0) cmp = target.length - aLen
+    if (cmp === 0) {
+      const hit = decodeLexiconPhonemes(buf, symTable, psBase + blockPsOffs[mid], psLenArr[firstIdx])
+      BUILTIN_LOOKUP_CACHE.set(word, hit)
+      return hit
+    }
+    if (cmp > 0) {
+      block = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+
+  const start = block * blockSize
+  const end = Math.min(count, start + blockSize)
+  let wOff = sufBase + blockWordOffs[block]
+  let pOff = psBase + blockPsOffs[block]
+  let matchedPrefix = 0
+  const len0 = sufLenArr[start]
+  const min0 = Math.min(target.length, len0)
+  while (matchedPrefix < min0 && target[matchedPrefix] === buf[wOff + matchedPrefix]) {
+    matchedPrefix++
+  }
+  wOff += len0
+  pOff += psLenArr[start]
+
+  for (let i = start + 1; i < end; i++) {
+    const lcp = lcpArr[i]
+    const slen = sufLenArr[i]
+    const plen = psLenArr[i]
+    if (lcp < matchedPrefix) {
+      BUILTIN_LOOKUP_CACHE.set(word, null)
+      return null
+    }
+    if (lcp === matchedPrefix) {
+      const remLim = Math.min(target.length - lcp, slen)
+      let j = 0
+      while (j < remLim && target[lcp + j] === buf[wOff + j]) {
+        j++
+      }
+      matchedPrefix = lcp + j
+      if (j === slen && target.length === lcp + slen) {
+        const hit = decodeLexiconPhonemes(buf, symTable, pOff, plen)
+        BUILTIN_LOOKUP_CACHE.set(word, hit)
+        return hit
+      }
+      if (j < slen && (lcp + j === target.length || target[lcp + j] < buf[wOff + j])) {
+        BUILTIN_LOOKUP_CACHE.set(word, null)
+        return null
+      }
+    }
+    wOff += slen
+    pOff += plen
+  }
+
+  BUILTIN_LOOKUP_CACHE.set(word, null)
+  return null
+}
 
 const ONES = [
   'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
@@ -35,481 +217,185 @@ const ABBREVIATIONS = [
   [/\bvs\./gi, 'versus'],
   [/\betc\./gi, 'et cetera'],
   [/\be\.g\./gi, 'for example'],
-  [/\bi\.e\./gi, 'that is'],
-  [/\bkHz\b/g, 'kilohertz'],
-  [/\bHz\b/g, 'hertz']
+  [/\bi\.e\./gi, 'that is']
 ]
 
+const FREQ_UNITS = Object.freeze({
+  ghz: 'gigahertz',
+  mhz: 'megahertz',
+  khz: 'kilohertz',
+  hz: 'hertz'
+})
+
+const ATTACHED_UNITS = Object.freeze({
+  TB: ['terabyte', 'terabytes'],
+  GB: ['gigabyte', 'gigabytes'],
+  MB: ['megabyte', 'megabytes'],
+  KB: ['kilobyte', 'kilobytes'],
+  ms: ['millisecond', 'milliseconds'],
+  µs: ['microsecond', 'microseconds'],
+  ns: ['nanosecond', 'nanoseconds']
+})
+
+const LETTER_PHONEMES = Object.freeze({
+  A: 'ˈA',
+  B: 'bˈi',
+  C: 'sˈi',
+  D: 'dˈi',
+  E: 'ˈi',
+  F: 'ˈɛf',
+  G: 'ʤˈi',
+  H: 'ˈAʧ',
+  I: 'ˈI',
+  J: 'ʤˈA',
+  K: 'kˈA',
+  L: 'ˈɛl',
+  M: 'ˈɛm',
+  N: 'ˈɛn',
+  O: 'ˈO',
+  P: 'pˈi',
+  Q: 'kjˈu',
+  R: 'ˈɑɹ',
+  S: 'ˈɛs',
+  T: 'tˈi',
+  U: 'jˈu',
+  V: 'vˈi',
+  W: 'dˈʌbᵊlju',
+  X: 'ˈɛks',
+  Y: 'wˈI',
+  Z: 'zˈi'
+})
+
+const SPELLED_INITIALISMS = new Set([
+  'AI', 'API', 'AST', 'BF', 'CD', 'CI', 'CJS', 'CLI', 'CPU', 'CSS',
+  'DB', 'DNS', 'DOM', 'DSP', 'DTW', 'EOF', 'ES', 'ESM', 'FFT', 'FP',
+  'FS', 'GC', 'GPU', 'HTML', 'HTTP', 'HTTPS', 'IDE', 'IO', 'IPC', 'ISTFT',
+  'JS', 'JSON', 'JWT', 'KV', 'LLM', 'LORA', 'MFCC', 'MLP', 'MLX', 'MP',
+  'NPM', 'NVME', 'OIDC', 'OS', 'PCI', 'PCM', 'PR', 'QA', 'QKV', 'RGB',
+  'RMS', 'RPC', 'RSA', 'SDK', 'SHA', 'SQL', 'SSD', 'SSH', 'SSL', 'STFT',
+  'STT', 'TCP', 'TLS', 'TS', 'TTS', 'UDP', 'UI', 'URL', 'USB', 'UTF',
+  'UUID', 'UX', 'VAD', 'VM', 'WAV', 'XML'
+])
+
+const NON_ARTICLE_FOLLOWERS = new Set(['and', 'or', 'vs', 'versus', 'to', 'at', 'plus'])
+
+// Core & Apple Silicon / ML domain lexicon overrides in exact Misaki v1.0 / Kokoro-82M IPA
 export const ENGLISH_LEXICON = Object.freeze({
-  a: 'ə',
-  about: 'əbˈaʊt',
-  above: 'əbˈʌv',
-  across: 'əkɹˈɔs',
-  after: 'ˈæftɚ',
-  again: 'əɡˈɛn',
-  against: 'əɡˈɛnst',
-  air: 'ˈɛɹ',
-  all: 'ˈɔl',
-  almost: 'ˈɔlmoʊst',
-  along: 'əlˈɔŋ',
-  already: 'ɔlɹˈɛdi',
-  also: 'ˈɔlsoʊ',
-  although: 'ɔlðˈoʊ',
-  always: 'ˈɔlweɪz',
-  am: 'æm',
-  among: 'əmˈʌŋ',
-  an: 'æn',
-  and: 'ænd',
-  another: 'ənˈʌðɚ',
-  answer: 'ˈænsɚ',
-  any: 'ˈɛni',
-  anything: 'ˈɛniθˌɪŋ',
-  apple: 'ˈæpəl',
-  are: 'ɑɹ',
-  aren: 'ˈɑɹən',
-  around: 'əɹˈaʊnd',
-  as: 'æz',
-  ask: 'ˈæsk',
-  at: 'æt',
-  attach: 'ətˈæʧ',
-  audio: 'ˈɔdioʊ',
-  away: 'əwˈeɪ',
-  back: 'bˈæk',
+  a: 'ɐ',
+  an: 'ɐn',
+  apple: 'ˈæpᵊl',
+  archive: 'ˈɑɹkˌIv',
+  async: 'əsˈɪŋk',
+  audio: 'ˈɔdiO',
   barge: 'bˈɑɹʤ',
-  base: 'bˈeɪs',
-  be: 'bi',
-  because: 'bɪkˈɔz',
-  become: 'bɪkˈʌm',
-  been: 'bˈɪn',
-  before: 'bɪfˈɔɹ',
-  began: 'bɪɡˈæn',
-  begin: 'bɪɡˈɪn',
-  behind: 'bɪhˈaɪnd',
-  being: 'bˈiɪŋ',
-  believe: 'bɪlˈiv',
-  below: 'bɪlˈoʊ',
-  best: 'bˈɛst',
-  better: 'bˈɛɾɚ',
-  between: 'bɪtwˈin',
-  billion: 'bˈɪljən',
-  book: 'bˈʊk',
-  both: 'bˈoʊθ',
-  build: 'bˈɪld',
-  built: 'bˈɪlt',
-  business: 'bˈɪznəs',
-  but: 'bʌt',
-  buy: 'bˈaɪ',
-  by: 'baɪ',
-  call: 'kˈɔl',
-  came: 'kˈeɪm',
-  can: 'kæn',
-  cannot: 'kˈænɑt',
-  cent: 'sˈɛnt',
-  cents: 'sˈɛnts',
-  change: 'ʧˈeɪnʤ',
-  child: 'ʧˈaɪld',
-  children: 'ʧˈɪldɹən',
-  choir: 'kwˈaɪɚ',
-  city: 'sˈɪɾi',
-  close: 'klˈoʊz',
-  code: 'kˈoʊd',
-  codebase: 'kˈoʊdbˌeɪs',
-  come: 'kˈʌm',
-  computer: 'kəmpjˈuɾɚ',
-  could: 'kʊd',
-  cough: 'kˈɔf',
-  country: 'kˈʌntɹi',
-  course: 'kˈɔɹs',
-  create: 'kɹiˈeɪt',
-  cycle: 'sˈaɪkəl',
-  data: 'dˈeɪɾə',
-  day: 'dˈeɪ',
-  did: 'dɪd',
-  different: 'dˈɪfɹənt',
-  do: 'du',
-  doctor: 'dˈɑktɚ',
-  does: 'dʌz',
-  dollar: 'dˈɑlɚ',
-  dollars: 'dˈɑlɚz',
-  done: 'dˈʌn',
-  door: 'dˈɔɹ',
-  down: 'dˈaʊn',
+  bfloat: 'bˈiflˌOt',
+  cache: 'kˈæʃ',
+  clause: 'klˈɔz',
+  clean: 'klˈin',
+  cleanly: 'klˈinli',
+  codebase: 'kˈOdbˌAs',
+  colonel: 'kˈɜɹnᵊl',
   duplex: 'dˈuplˌɛks',
-  during: 'dˈʊɹɪŋ',
-  each: 'ˈiʧ',
-  early: 'ˈɜɹli',
-  earth: 'ˈɜɹθ',
-  eight: 'ˈeɪt',
-  eighteen: 'ˌeɪtˈin',
-  eighth: 'ˈeɪtθ',
-  eighty: 'ˈeɪɾi',
-  eleven: 'ɪlˈɛvən',
-  end: 'ˈɛnd',
-  engine: 'ˈɛnʤən',
-  english: 'ˈɪŋɡlɪʃ',
-  enough: 'ɪnˈʌf',
-  even: 'ˈivən',
-  ever: 'ˈɛvɚ',
-  every: 'ˈɛvɹi',
-  example: 'ɪɡzˈæmpəl',
-  eye: 'ˈaɪ',
-  eyes: 'ˈaɪz',
-  family: 'fˈæməli',
-  far: 'fˈɑɹ',
-  fast: 'fˈæst',
-  father: 'fˈɑðɚ',
-  few: 'fjˈu',
-  fifteen: 'fˌɪftˈin',
-  fifth: 'fˈɪfθ',
-  fifty: 'fˈɪfti',
-  file: 'fˈaɪl',
-  filename: 'fˈaɪlnˌeɪm',
-  find: 'fˈaɪnd',
-  first: 'fˈɜɹst',
-  five: 'fˈaɪv',
-  follow: 'fˈɑloʊ',
-  for: 'fɔɹ',
-  forty: 'fˈɔɹɾi',
-  found: 'fˈaʊnd',
-  four: 'fˈɔɹ',
-  fourteen: 'fˌɔɹtˈin',
-  frame: 'fɹˈeɪm',
-  friend: 'fɹˈɛnd',
-  from: 'fɹʌm',
-  full: 'fˈʊl',
-  get: 'ɡˈɛt',
-  give: 'ɡˈɪv',
-  go: 'ɡˈoʊ',
-  good: 'ɡˈʊd',
-  government: 'ɡˈʌvɚnmənt',
-  great: 'ɡɹˈeɪt',
-  group: 'ɡɹˈup',
-  guard: 'ɡˈɑɹd',
-  guide: 'ɡˈaɪd',
-  had: 'hæd',
-  half: 'hˈæf',
-  hand: 'hˈænd',
-  has: 'hæz',
-  have: 'hæv',
-  he: 'hi',
-  head: 'hˈɛd',
-  hear: 'hˈɪɹ',
-  heard: 'hˈɜɹd',
-  heart: 'hˈɑɹt',
-  hello: 'həlˈoʊ',
-  help: 'hˈɛlp',
-  her: 'hɜɹ',
-  here: 'hˈɪɹ',
+  eval: 'ɪvˈæl',
+  fetch: 'fˈɛʧ',
+  filename: 'fˈIlnˌAm',
+  float: 'flˈOt',
+  gigabyte: 'ɡˈɪɡəbˌIt',
+  gigabytes: 'ɡˈɪɡəbˌIts',
+  gigahertz: 'ɡˈɪɡəhˌɜɹts',
+  hello: 'həlˈO',
   hertz: 'hˈɜɹts',
-  hi: 'hˈaɪ',
-  high: 'hˈaɪ',
-  him: 'hɪm',
-  his: 'hɪz',
-  hold: 'hˈoʊld',
-  holder: 'hˈoʊldɚ',
-  home: 'hˈoʊm',
-  hour: 'ˈaʊɚ',
-  house: 'hˈaʊs',
-  how: 'hˈaʊ',
-  hundred: 'hˈʌndɹəd',
-  i: 'aɪ',
-  idea: 'aɪdˈiə',
-  if: 'ɪf',
-  important: 'ɪmpˈɔɹtənt',
-  in: 'ɪn',
-  into: 'ˈɪntu',
-  is: 'ɪz',
-  island: 'ˈaɪlənd',
-  it: 'ɪt',
-  its: 'ɪts',
-  junior: 'ʤˈunjɚ',
-  just: 'ʤˈʌst',
-  keep: 'kˈip',
+  hi: 'hˈI',
+  island: 'ˈIlənd',
+  kilobyte: 'kˈɪləbˌIt',
+  kilobytes: 'kˈɪləbˌIts',
   kilohertz: 'kˈɪləhˌɜɹts',
-  kind: 'kˈaɪnd',
-  knight: 'nˈaɪt',
-  know: 'nˈoʊ',
-  known: 'nˈoʊn',
-  kokoro: 'kˈoʊkəɹoʊ',
-  language: 'lˈæŋɡwɪʤ',
-  large: 'lˈɑɹʤ',
-  last: 'lˈæst',
-  latency: 'lˈeɪtənsi',
-  laugh: 'lˈæf',
-  learn: 'lˈɜɹn',
-  leave: 'lˈiv',
-  left: 'lˈɛft',
-  let: 'lˈɛt',
-  life: 'lˈaɪf',
-  light: 'lˈaɪt',
-  like: 'lˈaɪk',
-  line: 'lˈaɪn',
-  listen: 'lˈɪsən',
-  little: 'lˈɪɾəl',
-  live: 'lˈɪv',
-  local: 'lˈoʊkəl',
-  long: 'lˈɔŋ',
-  look: 'lˈʊk',
-  love: 'lˈʌv',
-  machine: 'məʃˈin',
-  macos: 'mˈækˌoʊˈɛs',
-  made: 'mˈeɪd',
-  make: 'mˈeɪk',
-  maker: 'mˈeɪkɚ',
-  man: 'mˈæn',
-  many: 'mˈɛni',
-  may: 'mˈeɪ',
-  me: 'mi',
-  mean: 'mˈin',
-  memory: 'mˈɛməɹi',
-  men: 'mˈɛn',
-  metal: 'mˈɛɾəl',
-  might: 'mˈaɪt',
-  million: 'mˈɪljən',
-  minus: 'mˈaɪnəs',
-  minute: 'mˈɪnət',
-  miss: 'mˈɪs',
-  missus: 'mˈɪsəz',
-  mister: 'mˈɪstɚ',
+  kokoro: 'kˈOkəɹO',
+  latency: 'lˈAtᵊnsi',
+  macos: 'mˈækˌOˈɛs',
+  megabyte: 'mˈɛɡəbˌIt',
+  megabytes: 'mˈɛɡəbˌIts',
+  megahertz: 'mˈɛɡəhˌɜɹts',
+  metal: 'mˈɛTᵊl',
+  microsecond: 'mˈIkɹOsˌɛkənd',
+  microseconds: 'mˈIkɹOsˌɛkəndz',
+  millisecond: 'mˈɪləsˌɛkənd',
+  milliseconds: 'mˈɪləsˌɛkəndz',
   mlx: 'ˌɛmˌɛlˈɛks',
-  model: 'mˈɑdəl',
-  money: 'mˈʌni',
-  moonshine: 'mˈunʃˌaɪn',
-  more: 'mˈɔɹ',
-  morning: 'mˈɔɹnɪŋ',
-  most: 'mˈoʊst',
-  mother: 'mˈʌðɚ',
-  move: 'mˈuv',
-  much: 'mˈʌʧ',
-  must: 'mˈʌst',
-  my: 'maɪ',
-  name: 'nˈeɪm',
-  near: 'nˈɪɹ',
-  need: 'nˈid',
-  neural: 'nˈʊɹəl',
-  never: 'nˈɛvɚ',
-  new: 'nˈu',
-  next: 'nˈɛkst',
-  night: 'nˈaɪt',
-  nine: 'nˈaɪn',
-  nineteen: 'nˌaɪntˈin',
-  ninety: 'nˈaɪnti',
-  ninth: 'nˈaɪnθ',
-  no: 'nˈoʊ',
-  not: 'nɑt',
-  nothing: 'nˈʌθɪŋ',
-  now: 'nˈaʊ',
-  number: 'nˈʌmbɚ',
+  moonshine: 'mˈunʃˌIn',
+  nanosecond: 'nˈænOsˌɛkənd',
+  nanoseconds: 'nˈænOsˌɛkəndz',
   of: 'ʌv',
-  off: 'ˈɔf',
-  often: 'ˈɔfən',
-  oh: 'ˈoʊ',
-  old: 'ˈoʊld',
-  on: 'ɑn',
-  once: 'wˈʌns',
-  one: 'wˈʌn',
-  only: 'ˈoʊnli',
-  open: 'ˈoʊpən',
-  or: 'ɔɹ',
-  other: 'ˈʌðɚ',
-  our: 'ˈaʊɚ',
-  out: 'ˈaʊt',
-  over: 'ˈoʊvɚ',
-  own: 'ˈoʊn',
-  part: 'pˈɑɹt',
-  people: 'pˈipəl',
-  percent: 'pɚsˈɛnt',
-  person: 'pˈɜɹsən',
-  phoneme: 'fˈoʊnim',
-  pipe: 'pˈaɪp',
-  pipeline: 'pˈaɪplˌaɪn',
-  place: 'plˈeɪs',
-  plate: 'plˈeɪt',
-  play: 'plˈeɪ',
-  point: 'pˈɔɪnt',
-  port: 'pˈɔɹt',
-  power: 'pˈaʊɚ',
-  professor: 'pɹəfˈɛsɚ',
-  put: 'pˈʊt',
-  python: 'pˈaɪθɑn',
-  quantize: 'kwˈɑntˌaɪz',
-  quantized: 'kwˈɑntˌaɪzd',
-  question: 'kwˈɛsʧən',
+  on: 'ˌɔn',
+  phoneme: 'fˈOnˌim',
+  phonemize: 'fˈOnəmˌIz',
+  phonemizer: 'fˈOnəmˌIzəɹ',
+  pipeline: 'pˈIplˌIn',
+  prefetch: 'pɹˌifˈɛʧ',
+  quantize: 'kwˈɑntˌIz',
+  quantized: 'kwˈɑntˌIzd',
   queue: 'kjˈu',
-  quick: 'kwˈɪk',
-  read: 'ɹˈid',
-  ready: 'ɹˈɛdi',
-  real: 'ɹˈiəl',
-  really: 'ɹˈɪli',
-  right: 'ɹˈaɪt',
-  room: 'ɹˈum',
-  run: 'ɹˈʌn',
-  runtime: 'ɹˈʌntˌaɪm',
-  safe: 'sˈeɪf',
-  safetensor: 'sˈeɪftˌɛnsɚ',
-  safetensors: 'sˈeɪftˌɛnsɚz',
-  said: 'sˈɛd',
-  saint: 'sˈeɪnt',
-  same: 'sˈeɪm',
-  saw: 'sˈɔ',
-  say: 'sˈeɪ',
-  school: 'skˈul',
-  science: 'sˈaɪəns',
+  runtime: 'ɹˈʌntˌIm',
+  safetensor: 'sˈAftˌɛnsəɹ',
+  safetensors: 'sˈAftˌɛnsəɹz',
+  schedule: 'skˈɛʤˌul',
   second: 'sˈɛkənd',
-  see: 'sˈi',
-  seem: 'sˈim',
-  senior: 'sˈinjɚ',
-  seven: 'sˈɛvən',
-  seventeen: 'sˌɛvəntˈin',
-  seventy: 'sˈɛvənti',
-  she: 'ʃi',
-  should: 'ʃʊd',
-  show: 'ʃˈoʊ',
-  side: 'sˈaɪd',
-  silicon: 'sˈɪlɪkən',
-  since: 'sˈɪns',
-  six: 'sˈɪks',
-  sixteen: 'sˌɪkstˈin',
-  sixty: 'sˈɪksti',
-  small: 'smˈɔl',
-  so: 'soʊ',
-  some: 'sˈʌm',
-  something: 'sˈʌmθɪŋ',
-  sound: 'sˈaʊnd',
-  space: 'spˈeɪs',
-  speak: 'spˈik',
-  speech: 'spˈiʧ',
-  start: 'stˈɑɹt',
-  state: 'stˈeɪt',
-  still: 'stˈɪl',
-  stop: 'stˈɑp',
-  story: 'stˈɔɹi',
+  silicon: 'sˈɪləkˌɑn',
   stream: 'stɹˈim',
   streaming: 'stɹˈimɪŋ',
-  study: 'stˈʌdi',
-  style: 'stˈaɪl',
-  such: 'sˈʌʧ',
-  sure: 'ʃˈʊɹ',
-  synthesis: 'sˈɪnθəsɪs',
-  system: 'sˈɪstəm',
-  take: 'tˈeɪk',
-  talk: 'tˈɔk',
-  tell: 'tˈɛl',
-  ten: 'tˈɛn',
-  text: 'tˈɛkst',
-  than: 'ðæn',
-  thank: 'θˈæŋk',
-  that: 'ðæt',
+  subagent: 'sˌʌbˈAʤᵊnt',
+  subtoken: 'sˌʌbtˈOkən',
+  subtle: 'sˈʌTᵊl',
+  synthesis: 'sˈɪnθəsəs',
+  tensor: 'tˈɛnsəɹ',
+  tensors: 'tˈɛnsəɹz',
+  terabyte: 'tˈɛɹəbˌIt',
+  terabytes: 'tˈɛɹəbˌIts',
   the: 'ðə',
-  their: 'ðɛɹ',
-  them: 'ðɛm',
-  then: 'ðɛn',
-  there: 'ðˈɛɹ',
-  these: 'ðˈiz',
-  they: 'ðeɪ',
-  thing: 'θˈɪŋ',
-  think: 'θˈɪŋk',
-  third: 'θˈɜɹd',
-  thirteen: 'θˌɜɹtˈin',
-  thirty: 'θˈɜɹɾi',
-  this: 'ðɪs',
-  those: 'ðˈoʊz',
-  though: 'ðˈoʊ',
+  though: 'ðˌO',
   thought: 'θˈɔt',
-  thousand: 'θˈaʊzənd',
-  three: 'θɹˈi',
-  through: 'θɹˈu',
-  time: 'tˈaɪm',
+  through: 'θɹu',
   to: 'tu',
-  today: 'tədˈeɪ',
-  together: 'təɡˈɛðɚ',
-  too: 'tˈu',
-  turn: 'tˈɜɹn',
-  twelfth: 'twˈɛlfθ',
-  twelve: 'twˈɛlv',
-  twenty: 'twˈɛnti',
-  two: 'tˈu',
-  under: 'ˈʌndɚ',
-  unified: 'jˈunɪfˌaɪd',
-  until: 'əntˈɪl',
-  up: 'ˈʌp',
-  us: 'ʌs',
-  use: 'jˈuz',
-  versus: 'vˈɜɹsəs',
-  very: 'vˈɛɹi',
-  vocoder: 'vˈoʊkˌoʊdɚ',
-  voice: 'vˈɔɪs',
-  walk: 'wˈɔk',
-  want: 'wˈɑnt',
-  ware: 'wˈɛɹ',
-  warm: 'wˈɔɹm',
-  was: 'wʌz',
-  water: 'wˈɔɾɚ',
-  way: 'wˈeɪ',
-  we: 'wi',
-  welcome: 'wˈɛlkəm',
-  well: 'wˈɛl',
-  went: 'wˈɛnt',
-  were: 'wɜɹ',
-  what: 'wˈʌt',
-  when: 'wˈɛn',
-  where: 'wˈɛɹ',
-  which: 'wˈɪʧ',
-  while: 'wˈaɪl',
-  whisper: 'wˈɪspɚ',
-  white: 'wˈaɪt',
-  who: 'hˈu',
-  why: 'wˈaɪ',
-  will: 'wɪl',
-  with: 'wɪð',
-  without: 'wɪðˈaʊt',
-  woman: 'wˈʊmən',
-  women: 'wˈɪmən',
-  word: 'wˈɜɹd',
-  words: 'wˈɜɹdz',
-  work: 'wˈɜɹk',
+  tokenizer: 'tˈOkənˌIzəɹ',
+  tough: 'tˈʌf',
+  uint: 'jˈuˌɪnt',
+  unified: 'jˈunəfˌId',
+  vocoder: 'vˈOkˌOdəɹ',
+  voice: 'vˈYs',
+  whisper: 'wˈɪspəɹ',
   world: 'wˈɜɹld',
-  would: 'wʊd',
-  write: 'ɹˈaɪt',
-  year: 'jˈɪɹ',
-  years: 'jˈɪɹz',
-  yes: 'jˈɛs',
-  yet: 'jˈɛt',
-  you: 'ju',
-  young: 'jˈʌŋ',
-  your: 'jɔɹ',
-  zero: 'zˈɪɹoʊ'
+  zero: 'zˈɪɹO'
 })
 
 const CONTRACTIONS = Object.freeze({
   "can't": 'kˈænt',
-  "won't": 'wˈoʊnt',
-  "don't": 'dˈoʊnt',
-  "doesn't": 'dˈʌzənt',
-  "didn't": 'dˈɪdənt',
-  "isn't": 'ˈɪzənt',
-  "aren't": 'ˈɑɹənt',
-  "wasn't": 'wˈʌzənt',
-  "weren't": 'wˈɜɹənt',
-  "haven't": 'hˈævənt',
-  "hasn't": 'hˈæzənt',
-  "hadn't": 'hˈædənt',
-  "couldn't": 'kˈʊdənt',
-  "wouldn't": 'wˈʊdənt',
-  "shouldn't": 'ʃˈʊdənt',
-  "i'm": 'aɪm',
-  "i've": 'aɪv',
-  "i'll": 'aɪl',
-  "i'd": 'aɪd',
+  "won't": 'wˈOnt',
+  "don't": 'dˈOnt',
+  "doesn't": 'dˈʌzᵊnt',
+  "didn't": 'dˈɪdᵊnt',
+  "isn't": 'ˈɪzᵊnt',
+  "aren't": 'ˌɑɹnt',
+  "wasn't": 'wˈʌzᵊnt',
+  "weren't": 'wˌɜɹnt',
+  "haven't": 'hˈævᵊnt',
+  "hasn't": 'hˈæzᵊnt',
+  "hadn't": 'hˈædᵊnt',
+  "couldn't": 'kˈʊdᵊnt',
+  "wouldn't": 'wˈʊdᵊnt',
+  "shouldn't": 'ʃˈʊdᵊnt',
+  "i'm": 'ˌIm',
+  "i've": 'ˌIv',
+  "i'll": 'ˌIl',
+  "i'd": 'ˌId',
   "you're": 'jʊɹ',
-  "you've": 'jˈuv',
-  "you'll": 'jˈul',
-  "we're": 'wˈɪɹ',
-  "we've": 'wˈiv',
-  "we'll": 'wˈil',
-  "they're": 'ðˈɛɹ',
-  "they've": 'ðˈeɪv',
-  "they'll": 'ðˈeɪl',
+  "you've": 'juv',
+  "you'll": 'jul',
+  "we're": 'wɪɹ',
+  "we've": 'wiv',
+  "we'll": 'wil',
+  "they're": 'ðɛɹ',
+  "they've": 'ðAv',
+  "they'll": 'ðAl',
   "it's": 'ɪts',
   "that's": 'ðˈæts',
   "what's": 'wˈʌts',
@@ -517,6 +403,31 @@ const CONTRACTIONS = Object.freeze({
   "here's": 'hˈɪɹz',
   "let's": 'lˈɛts'
 })
+
+const PRODUCTIVE_PREFIXES = Object.freeze([
+  ['under', 'ˌʌndəɹ'],
+  ['super', 'sˌupəɹ'],
+  ['micro', 'mˌIkɹO'],
+  ['multi', 'mˌʌlti'],
+  ['inter', 'ˌɪntəɹ'],
+  ['trans', 'tɹˌænz'],
+  ['hyper', 'hˌIpəɹ'],
+  ['over', 'ˌOvəɹ'],
+  ['auto', 'ˌɔTO'],
+  ['anti', 'ˌænti'],
+  ['semi', 'sˌɛmi'],
+  ['post', 'pˌOst'],
+  ['pre', 'pɹˌi'],
+  ['non', 'nˌɑn'],
+  ['sub', 'sˌʌb'],
+  ['out', 'ˌWt'],
+  ['mis', 'mˌɪs'],
+  ['re', 'ɹˌi'],
+  ['un', 'ˌʌn'],
+  ['de', 'dˌi'],
+  ['co', 'kˌO'],
+  ['bi', 'bˌI']
+])
 
 function isPlainObject (value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -624,12 +535,19 @@ function digitsToSpoken (digitsStr) {
   return Array.from(digitsStr, d => ONES[Number(d)]).join(' ')
 }
 
+function expandVersionSegment (seg) {
+  if (seg.length > 1 && seg.startsWith('0')) {
+    return digitsToSpoken(seg)
+  }
+  return seg.length > 12 ? digitsToSpoken(seg) : numberToWords(Number(seg))
+}
+
 function expandNumericToken (rawDigits) {
   if (rawDigits.length > 12) {
     return digitsToSpoken(rawDigits)
   }
   const val = Number(rawDigits)
-  // 4-digit years like 1999 -> nineteen ninety nine, 2026 -> twenty twenty six
+  // 4-digit years like 1991 -> nineteen ninety one, 2000 -> two thousand, 2026 -> twenty twenty six
   if (rawDigits.length === 4 && val >= 1100 && val <= 2099) {
     const hi = Math.floor(val / 100)
     const lo = val % 100
@@ -652,6 +570,8 @@ export function normalizeText (text) {
 
   let s = text
     .replace(/[\u2018\u2019]/g, "'")
+    .replace(/«/g, '\u201C')
+    .replace(/»/g, '\u201D')
     .replace(/[\u2013]|--+/g, '—')
     .replace(/\.\.\./g, '…')
     .replace(/\u00A0/g, ' ')
@@ -660,6 +580,41 @@ export function normalizeText (text) {
     const [pattern, replacement] = ABBREVIATIONS[i]
     s = s.replace(pattern, replacement)
   }
+
+  // Comma-grouped integers first so attached units & currency ($1,250, 24,000 Hz) parse cleanly
+  s = s.replace(/\b\d{1,3}(?:,\d{3})+\b/g, m => m.replace(/,/g, ''))
+
+  // Version tags & multi-dot semver: v0.4 -> v zero point four, v0.4.0 -> v zero point four point zero
+  s = s.replace(/\b([vV])(\d+(?:\.\d+)+)\b/g, (_m, vPrefix, ver) =>
+    `${vPrefix} ${ver.split('.').map(expandVersionSegment).join(' point ')}`
+  )
+  s = s.replace(/\b(\d+(?:\.\d+){2,})\b/g, (_m, ver) =>
+    ver.split('.').map(expandVersionSegment).join(' point ')
+  )
+
+  // Frequency units (24kHz, 48 kHz, 2.4GHz, 24000 Hz) and standalone kHz/MHz/GHz/Hz
+  s = s.replace(/\b(\d+(?:\.\d+)?)\s*(GHz|MHz|kHz|Hz)\b/gi, (_m, num, unit) =>
+    `${num} ${FREQ_UNITS[unit.toLowerCase()]}`
+  )
+  s = s.replace(/\b(GHz|MHz|kHz|Hz)\b/g, (_m, unit) => FREQ_UNITS[unit.toLowerCase()])
+
+  // Attached storage & latency units: 16GB, 512MB, 12ms, 50µs, 1ns
+  s = s.replace(/\b(\d+(?:\.\d+)?)(TB|GB|MB|KB|ms|µs|ns)\b/g, (_m, num, unit) => {
+    const [singular, plural] = ATTACHED_UNITS[unit]
+    return `${num} ${Number(num) === 1 ? singular : plural}`
+  })
+
+  // Attached model-scale / count suffixes: 82M -> 82 million, 7B -> 7 billion
+  s = s.replace(/\b(\d+(?:\.\d+)?)([MB])\b/g, (_m, num, scale) =>
+    `${num} ${scale === 'M' ? 'million' : 'billion'}`
+  )
+
+  // Split mixed letter/digit boundaries (ES2026 -> ES 2026, M4A -> M 4 A, Float16Array -> Float 16 Array)
+  // while preserving ordinal suffixes (1st, 2nd, 3rd, 21st, 100th)
+  s = s.replace(/([A-Za-z])(\d)/g, '$1 $2')
+  s = s.replace(/\b(\d+)([A-Za-z]+)\b/g, (full, digits, letters) =>
+    /^(?:st|nd|rd|th)$/i.test(letters) ? full : `${digits} ${letters}`
+  )
 
   // Currency: $12.50, $1, $42.05
   s = s.replace(/\$(\d{1,12})(?:\.(\d{1,2}))?\b/g, (_m, dollarsRaw, centsRaw) => {
@@ -683,7 +638,7 @@ export function normalizeText (text) {
   // Ordinals: 1st, 2nd, 3rd, 21st, 100th
   s = s.replace(/\b(\d{1,9})(st|nd|rd|th)\b/gi, (_m, digits) => ordinalToWords(Number(digits)))
 
-  // Decimals: 3.14 -> three point one four
+  // Decimals: -3.14, 3.14
   s = s.replace(/(^|\s)-(\d+)\.(\d+)\b/g, (_m, lead, intPart, fracPart) =>
     `${lead}minus ${numberToWords(Number(intPart))} point ${digitsToSpoken(fracPart)}`
   )
@@ -691,43 +646,76 @@ export function normalizeText (text) {
     `${numberToWords(Number(intPart))} point ${digitsToSpoken(fracPart)}`
   )
 
-  // Comma-grouped integers: 24,000 -> 24000
-  s = s.replace(/\b\d{1,3}(?:,\d{3})+\b/g, m => m.replace(/,/g, ''))
-
   // Negative integers: -42 -> minus forty two
   s = s.replace(/(^|\s)-(\d{1,12})\b/g, (_m, lead, digits) => `${lead}minus ${expandNumericToken(digits)}`)
 
-  // Plain integers / years
+  // Plain integers / 4-digit years
   s = s.replace(/\b(\d+)\b/g, (_m, digits) => expandNumericToken(digits))
 
   return s.replace(/[ \t]+/g, ' ').trim()
 }
 
-const VOICELESS_ENDINGS = new Set(['p', 't', 'k', 'f', 'θ'])
+const VOICELESS_PLURAL_ENDINGS = new Set(['p', 't', 'k', 'f', 'θ'])
 const VOICELESS_PAST_ENDINGS = new Set(['p', 'k', 'f', 'θ', 's', 'ʃ', 'ʧ'])
 const SIBILANT_ENDINGS = new Set(['s', 'z', 'ʃ', 'ʒ', 'ʧ', 'ʤ'])
-const IPA_VOWELS = new Set(['ɑ', 'æ', 'ʌ', 'ɔ', 'ə', 'ɚ', 'ɛ', 'ɜ', 'ɪ', 'i', 'ʊ', 'u', 'e', 'a', 'o'])
+const US_TAUS = new Set(['A', 'I', 'O', 'W', 'Y', 'i', 'u', 'æ', 'ɑ', 'ə', 'ɛ', 'ɪ', 'ɹ', 'ʊ', 'ʌ'])
+const IPA_VOWELS = new Set([
+  'A', 'I', 'O', 'Q', 'W', 'Y',
+  'ɑ', 'ɐ', 'ɒ', 'æ', 'ʌ', 'ɔ', 'ə', 'ɚ', 'ɛ', 'ɜ', 'ɪ', 'i', 'ʊ', 'u', 'e', 'a', 'o', 'ᵻ'
+])
+const IPA_CONSONANTS = new Set([
+  'b', 'd', 'f', 'h', 'j', 'k', 'l', 'm', 'n', 'p', 's', 't', 'v', 'w', 'z',
+  'ð', 'ŋ', 'ɡ', 'ɹ', 'ɾ', 'T', 'ʃ', 'ʒ', 'ʤ', 'ʧ', 'θ'
+])
 
-function lastPhonemeChar (ipa) {
+const DOUBLE_ING_RE = /(?:([bcdgklmnprstvxz])\1|ck)ing$/
+const DOUBLE_ED_RE = /([bcdgklmnprstvxz])\1ed$/
+
+function lastPhonemeIndex (ipa) {
   for (let i = ipa.length - 1; i >= 0; i--) {
     const ch = ipa[i]
-    if (ch !== 'ˈ' && ch !== 'ˌ' && ch !== 'ː') return ch
+    if (ch !== 'ˈ' && ch !== 'ˌ' && ch !== 'ː') return i
   }
-  return ''
+  return -1
 }
 
 function appendPluralIpa (stemIpa) {
-  const last = lastPhonemeChar(stemIpa)
-  if (SIBILANT_ENDINGS.has(last)) return `${stemIpa}ɪz`
-  if (VOICELESS_ENDINGS.has(last)) return `${stemIpa}s`
+  const idx = lastPhonemeIndex(stemIpa)
+  const last = idx >= 0 ? stemIpa[idx] : ''
+  if (SIBILANT_ENDINGS.has(last)) return `${stemIpa}ᵻz`
+  if (VOICELESS_PLURAL_ENDINGS.has(last)) return `${stemIpa}s`
   return `${stemIpa}z`
 }
 
 function appendPastIpa (stemIpa) {
-  const last = lastPhonemeChar(stemIpa)
-  if (last === 't' || last === 'd') return `${stemIpa}ɪd`
+  const idx = lastPhonemeIndex(stemIpa)
+  const last = idx >= 0 ? stemIpa[idx] : ''
   if (VOICELESS_PAST_ENDINGS.has(last)) return `${stemIpa}t`
-  return `${stemIpa}d`
+  if (last === 'd') return `${stemIpa}ᵻd`
+  if (last !== 't') return `${stemIpa}d`
+  if (idx >= 1 && US_TAUS.has(stemIpa[idx - 1])) {
+    return `${stemIpa.slice(0, idx)}T${stemIpa.slice(idx + 1)}ᵻd`
+  }
+  return `${stemIpa}ᵻd`
+}
+
+function appendIngIpa (stemIpa) {
+  const idx = lastPhonemeIndex(stemIpa)
+  const last = idx >= 0 ? stemIpa[idx] : ''
+  if (last === 't' && idx >= 1 && US_TAUS.has(stemIpa[idx - 1])) {
+    return `${stemIpa.slice(0, idx)}T${stemIpa.slice(idx + 1)}ɪŋ`
+  }
+  return `${stemIpa}ɪŋ`
+}
+
+function spellInitialism (letters) {
+  let joined = ''
+  for (let i = 0; i < letters.length; i++) {
+    joined += LETTER_PHONEMES[letters[i].toUpperCase()]
+  }
+  const demoted = joined.replaceAll('ˌ', '').replaceAll('ˈ', 'ˌ')
+  const lastSec = demoted.lastIndexOf('ˌ')
+  return `${demoted.slice(0, lastSec)}ˈ${demoted.slice(lastSec + 1)}`
 }
 
 function isVowelLetter (ch) {
@@ -735,12 +723,12 @@ function isVowelLetter (ch) {
 }
 
 const LONG_VOWEL_MAP = Object.freeze({
-  a: 'eɪ',
+  a: 'A',
   e: 'i',
-  i: 'aɪ',
-  o: 'oʊ',
+  i: 'I',
+  o: 'O',
   u: 'ju',
-  y: 'aɪ'
+  y: 'I'
 })
 
 const SHORT_VOWEL_MAP = Object.freeze({
@@ -804,22 +792,17 @@ function toSecondaryStress (ipa) {
   return applyStressMark(ipa, 'ˌ')
 }
 
-export function phonemizeWordByRules (rawWord) {
-  const w = rawWord.toLowerCase()
-  if (w.length === 0) return ''
-
-  for (let s = 0; s < COMPOUND_SUFFIXES.length; s++) {
-    const suffix = COMPOUND_SUFFIXES[s]
-    if (w.length > suffix.length + 2 && w.endsWith(suffix)) {
-      const prefix = w.slice(0, w.length - suffix.length)
-      if (hasSilentFinalEPattern(prefix)) {
-        return `${ensurePrimaryStress(phonemizeWordByRules(prefix))}${toSecondaryStress(phonemizeWord(suffix, null))}`
-      }
-    }
-  }
-
-  // Detect magic silent final -e (CVCe pattern like "rate", "mode", "line", "tube")
-  const hasSilentFinalE = hasSilentFinalEPattern(w)
+function phonemizeBareRootByRules (w) {
+  const hasSilentFinalE = (
+    w.length >= 4 &&
+    w.endsWith('e') &&
+    !w.endsWith('ee') &&
+    !w.endsWith('le') &&
+    !w.endsWith('dge') &&
+    !w.endsWith('ture') &&
+    !(w.endsWith('se') && isVowelLetter(w[w.length - 3]))
+  )
+  const isMagicVCe = hasSilentFinalEPattern(w)
   const limit = hasSilentFinalE ? w.length - 1 : w.length
 
   const tokens = []
@@ -855,15 +838,20 @@ export function phonemizeWordByRules (rawWord) {
       i += 4
       continue
     }
+    if (rem4 === 'augh') {
+      pushVowel('ɔ')
+      i += 4
+      continue
+    }
     if (rem4 === 'ough') {
-      pushVowel('oʊ')
+      pushVowel('O')
       i += 4
       continue
     }
 
     const rem3 = w.slice(i, i + 3)
     if (rem3 === 'igh') {
-      pushVowel('aɪ')
+      pushVowel('I')
       i += 3
       continue
     }
@@ -877,13 +865,25 @@ export function phonemizeWordByRules (rawWord) {
       i += 3
       continue
     }
+    if (rem3 === 'ous' && i + 3 === w.length) {
+      pushVowel('əs')
+      i += 3
+      continue
+    }
     if (rem3 === 'ing' && i + 3 === w.length) {
       pushVowel('ɪŋ')
       i += 3
       continue
     }
 
+    // Post-vowel final -se (-ause, -oise, -ose, -ise, -use, -ase) -> voiced 'z'
     const rem2 = w.slice(i, i + 2)
+    if (rem2 === 'se' && i + 2 === w.length && i > 0 && isVowelLetter(w[i - 1])) {
+      tokens.push('z')
+      i += 2
+      continue
+    }
+
     if (rem2 === 'qu') { tokens.push('kw'); i += 2; continue }
     if (rem2 === 'ph') { tokens.push('f'); i += 2; continue }
     if (rem2 === 'sh') { tokens.push('ʃ'); i += 2; continue }
@@ -894,10 +894,10 @@ export function phonemizeWordByRules (rawWord) {
 
     if (rem2 === 'ee' || rem2 === 'ea') { pushVowel('i'); i += 2; continue }
     if (rem2 === 'oo') { pushVowel('u'); i += 2; continue }
-    if (rem2 === 'ou' || rem2 === 'ow') { pushVowel('aʊ'); i += 2; continue }
-    if (rem2 === 'oi' || rem2 === 'oy') { pushVowel('ɔɪ'); i += 2; continue }
-    if (rem2 === 'ai' || rem2 === 'ay') { pushVowel('eɪ'); i += 2; continue }
-    if (rem2 === 'oa') { pushVowel('oʊ'); i += 2; continue }
+    if (rem2 === 'ou' || rem2 === 'ow') { pushVowel('W'); i += 2; continue }
+    if (rem2 === 'oi' || rem2 === 'oy') { pushVowel('Y'); i += 2; continue }
+    if (rem2 === 'ai' || rem2 === 'ay') { pushVowel('A'); i += 2; continue }
+    if (rem2 === 'oa') { pushVowel('O'); i += 2; continue }
     if (rem2 === 'au' || rem2 === 'aw') { pushVowel('ɔ'); i += 2; continue }
     if (rem2 === 'er' || rem2 === 'ir' || rem2 === 'ur') {
       pushVowel(i + 2 === w.length ? 'ɚ' : 'ɜɹ')
@@ -907,14 +907,13 @@ export function phonemizeWordByRules (rawWord) {
     if (rem2 === 'ar') { pushVowel('ɑɹ'); i += 2; continue }
     if (rem2 === 'or') { pushVowel('ɔɹ'); i += 2; continue }
     if (rem2 === 'le' && i + 2 === w.length && i > 0 && !isVowelLetter(w[i - 1])) {
-      pushVowel('əl')
+      pushVowel('ᵊl')
       i += 2
       continue
     }
 
     const ch = w[i]
     const next = i + 1 < w.length ? w[i + 1] : ''
-    // Geminate consonant collapse (e.g. "tt", "ll", "ss")
     if (!isVowelLetter(ch) && ch === next) {
       i++
       continue
@@ -924,8 +923,8 @@ export function phonemizeWordByRules (rawWord) {
       if (ch === 'y' && i === 0) {
         tokens.push('j')
       } else if (ch === 'y' && i === limit - 1) {
-        pushVowel(limit <= 3 ? 'aɪ' : 'i')
-      } else if (hasSilentFinalE && i === limit - 2) {
+        pushVowel(limit <= 3 ? 'I' : 'i')
+      } else if (isMagicVCe && i === limit - 2) {
         pushVowel(LONG_VOWEL_MAP[ch])
       } else {
         pushVowel(SHORT_VOWEL_MAP[ch])
@@ -971,7 +970,36 @@ export function phonemizeWordByRules (rawWord) {
   return tokens.join('')
 }
 
-function lookupLexiconWord (lower, customLex) {
+export function phonemizeWordByRules (rawWord) {
+  const w = rawWord.toLowerCase()
+  if (w.length === 0) return ''
+
+  for (let s = 0; s < COMPOUND_SUFFIXES.length; s++) {
+    const suffix = COMPOUND_SUFFIXES[s]
+    if (w.length > suffix.length + 2 && w.endsWith(suffix)) {
+      const prefix = w.slice(0, w.length - suffix.length)
+      if (hasSilentFinalEPattern(prefix)) {
+        return `${ensurePrimaryStress(phonemizeWordByRules(prefix))}${toSecondaryStress(phonemizeWord(suffix, null))}`
+      }
+    }
+  }
+
+  // Apply past-tense / plural assimilation on true OOV inflected neologisms (e.g. "blatched", "fludged", "snauses")
+  if (w.length >= 5 && w.endsWith('ed') && !w.endsWith('eed')) {
+    const stem = DOUBLE_ED_RE.test(w)
+      ? w.slice(0, -3)
+      : (w.endsWith('dged') || w.endsWith('sed') ? w.slice(0, -1) : w.slice(0, -2))
+    return appendPastIpa(phonemizeBareRootByRules(stem))
+  }
+  if (w.length >= 5 && (w.endsWith('tches') || w.endsWith('dges') || w.endsWith('uses') || w.endsWith('ases'))) {
+    const stem = w.endsWith('tches') ? w.slice(0, -2) : w.slice(0, -1)
+    return appendPluralIpa(phonemizeBareRootByRules(stem))
+  }
+
+  return phonemizeBareRootByRules(w)
+}
+
+function lookupDirectLexicon (lower, customLex) {
   if (customLex !== null && Object.hasOwn(customLex, lower)) {
     return customLex[lower]
   }
@@ -981,10 +1009,11 @@ function lookupLexiconWord (lower, customLex) {
   if (Object.hasOwn(ENGLISH_LEXICON, lower)) {
     return ENGLISH_LEXICON[lower]
   }
-  return null
+  return lookupBinaryLexicon(lower)
 }
 
 function splitCompoundWord (lower, customLex) {
+  // 1. Known productive compound suffixes (supports VCe OOV left roots like "tapeline", "tubework")
   for (let i = 0; i < COMPOUND_SUFFIXES.length; i++) {
     const suffix = COMPOUND_SUFFIXES[i]
     if (lower.length <= suffix.length + 2 || !lower.endsWith(suffix)) {
@@ -992,56 +1021,145 @@ function splitCompoundWord (lower, customLex) {
     }
     const prefix = lower.slice(0, lower.length - suffix.length)
     const isVceStem = hasSilentFinalEPattern(prefix)
-    const lexPrefix = lookupLexiconWord(prefix, customLex)
+    const lexPrefix = lookupDirectLexicon(prefix, customLex)
     if (!isVceStem && lexPrefix === null) {
       continue
     }
     const useVceLive = prefix === 'live' && (customLex === null || !Object.hasOwn(customLex, 'live'))
-    const prefixIpa = useVceLive ? 'lˈaɪv' : (lexPrefix ?? phonemizeWord(prefix, customLex))
-    const suffixIpa = phonemizeWord(suffix, customLex)
+    const prefixIpa = useVceLive ? 'lˈIv' : (lexPrefix ?? phonemizeWordByRules(prefix))
+    const suffixIpa = lookupDirectLexicon(suffix, customLex)
     return `${ensurePrimaryStress(prefixIpa)}${toSecondaryStress(suffixIpa)}`
+  }
+
+  // 2. General two-word dictionary compound splitting when both halves (>= 3 chars) exist in lexicon
+  if (lower.length >= 6 && /^[a-z]+$/.test(lower)) {
+    for (let splitAt = lower.length - 3; splitAt >= 3; splitAt--) {
+      const left = lower.slice(0, splitAt)
+      const right = lower.slice(splitAt)
+      const leftIpa = lookupDirectLexicon(left, customLex)
+      if (leftIpa === null || !/[AIOQWYɑɐɒæʌɔəɚɛɜɪiuᵻ]/.test(leftIpa)) continue
+      const rightIpa = lookupDirectLexicon(right, customLex) ?? inflectDirectStem(right, customLex)
+      if (rightIpa !== null && /[AIOQWYɑɐɒæʌɔəɚɛɜɪiuᵻ]/.test(rightIpa)) {
+        return `${ensurePrimaryStress(leftIpa)}${toSecondaryStress(rightIpa)}`
+      }
+    }
+  }
+
+  return null
+}
+
+function splitProductivePrefix (lower, customLex) {
+  for (let i = 0; i < PRODUCTIVE_PREFIXES.length; i++) {
+    const [prefix, prefixIpa] = PRODUCTIVE_PREFIXES[i]
+    if (lower.length >= prefix.length + 3 && lower.startsWith(prefix)) {
+      const rest = lower.slice(prefix.length)
+      const restIpa =
+        lookupDirectLexicon(rest, customLex) ??
+        inflectDirectStem(rest, customLex) ??
+        splitCompoundWord(rest, customLex)
+      if (restIpa !== null) {
+        return `${prefixIpa}${ensurePrimaryStress(restIpa)}`
+      }
+    }
   }
   return null
 }
 
-function resolveStemWord (stem, customLex) {
-  return lookupLexiconWord(stem, customLex) ?? splitCompoundWord(stem, customLex)
+function lookupDirectVerbStem (stem, customLex) {
+  if (customLex !== null && Object.hasOwn(customLex, stem)) {
+    return customLex[stem]
+  }
+  return lookupBinaryLexicon(`${stem}~`) ?? lookupDirectLexicon(stem, customLex)
+}
+
+function resolveCompoundOrPrefixedStem (stem, customLex) {
+  return splitProductivePrefix(stem, customLex) ?? splitCompoundWord(stem, customLex)
+}
+
+function firstResolved (candidates, primaryFn, fallbackFn, customLex) {
+  for (let i = 0; i < candidates.length; i++) {
+    const hit = primaryFn(candidates[i], customLex)
+    if (hit !== null) return hit
+  }
+  if (fallbackFn !== null) {
+    for (let i = 0; i < candidates.length; i++) {
+      const hit = fallbackFn(candidates[i], customLex)
+      if (hit !== null) return hit
+    }
+  }
+  return null
+}
+
+function inflectDirectStem (lower, customLex, allowCompoundStems = false) {
+  const compoundFallback = allowCompoundStems ? resolveCompoundOrPrefixedStem : null
+
+  // Misaki stem_s
+  if (lower.length >= 3 && lower.endsWith('s')) {
+    const cands = []
+    if (!lower.endsWith('ss')) cands.push(lower.slice(0, -1))
+    if (lower.length > 4 && lower.endsWith('es') && !lower.endsWith('ies')) cands.push(lower.slice(0, -2))
+    if (lower.length > 4 && lower.endsWith('ies')) cands.push(`${lower.slice(0, -3)}y`)
+    const hit = firstResolved(cands, lookupDirectLexicon, compoundFallback, customLex)
+    if (hit !== null) return appendPluralIpa(hit)
+  }
+
+  // Misaki stem_ed (+ doubled consonant & ied -> y)
+  if (lower.length >= 4 && lower.endsWith('d')) {
+    const cands = []
+    if (!lower.endsWith('dd')) cands.push(lower.slice(0, -1))
+    if (lower.length > 4 && lower.endsWith('ed') && !lower.endsWith('eed')) {
+      cands.push(lower.slice(0, -2))
+      if (lower.endsWith('ied')) cands.push(`${lower.slice(0, -3)}y`)
+      if (DOUBLE_ED_RE.test(lower)) cands.push(lower.slice(0, -3))
+    }
+    const hit = firstResolved(cands, lookupDirectVerbStem, compoundFallback, customLex)
+    if (hit !== null) return appendPastIpa(hit)
+  }
+
+  // Misaki stem_ing (+ restored silent -e & doubled consonant)
+  if (lower.length >= 5 && lower.endsWith('ing')) {
+    const cands = []
+    if (lower.length > 5) cands.push(lower.slice(0, -3))
+    cands.push(`${lower.slice(0, -3)}e`)
+    if (lower.length > 5 && DOUBLE_ING_RE.test(lower)) cands.push(lower.slice(0, -4))
+    const hit = firstResolved(cands, lookupDirectVerbStem, compoundFallback, customLex)
+    if (hit !== null) return appendIngIpa(ensurePrimaryStress(hit))
+  }
+
+  // -ly adverbs (cleanly -> clean + li, locally -> local + i, happily -> happy + li)
+  if (lower.length >= 5 && lower.endsWith('ly')) {
+    const stem = lower.slice(0, -2)
+    const direct = firstResolved([stem], lookupDirectLexicon, compoundFallback, customLex)
+    if (direct !== null) {
+      return (stem.endsWith('l') && direct.endsWith('l')) ? `${direct}i` : `${direct}li`
+    }
+    if (lower.endsWith('ily') && lower.length > 5) {
+      const yHit = firstResolved([`${lower.slice(0, -3)}y`], lookupDirectLexicon, compoundFallback, customLex)
+      if (yHit !== null) return `${yHit}li`
+    }
+  }
+
+  return null
 }
 
 function phonemizeWord (word, customLex) {
   const lower = word.toLowerCase()
-  const direct = lookupLexiconWord(lower, customLex)
+  const direct = lookupDirectLexicon(lower, customLex)
   if (direct !== null) return direct
 
-  // Possessive 's
   if (lower.endsWith("'s") && lower.length > 2) {
     const stem = phonemizeWord(lower.slice(0, -2), customLex)
     return appendPluralIpa(stem)
   }
+  if (lower.endsWith("s'") && lower.length > 2) {
+    return phonemizeWord(lower.slice(0, -1), customLex)
+  }
 
-  // Morphological stem lookups (-ing, -ed, -es, -s, -ly)
-  if (lower.endsWith('ing') && lower.length > 4) {
-    const stem = lower.slice(0, -3)
-    const hit = resolveStemWord(stem, customLex) ?? resolveStemWord(`${stem}e`, customLex)
-    if (hit !== null) return `${hit}ɪŋ`
-  }
-  if (lower.endsWith('ed') && lower.length > 3) {
-    const stem = lower.slice(0, -2)
-    const hit = resolveStemWord(stem, customLex) ?? resolveStemWord(lower.slice(0, -1), customLex)
-    if (hit !== null) return appendPastIpa(hit)
-  }
-  if (lower.endsWith('es') && lower.length > 3) {
-    const hit = resolveStemWord(lower.slice(0, -2), customLex) ?? resolveStemWord(lower.slice(0, -1), customLex)
-    if (hit !== null) return appendPluralIpa(hit)
-  }
-  if (lower.endsWith('s') && !lower.endsWith('ss') && lower.length > 2) {
-    const hit = resolveStemWord(lower.slice(0, -1), customLex)
-    if (hit !== null) return appendPluralIpa(hit)
-  }
-  if (lower.endsWith('ly') && lower.length > 4) {
-    const hit = resolveStemWord(lower.slice(0, -2), customLex)
-    if (hit !== null) return `${hit}li`
-  }
+  const inflected = inflectDirectStem(lower, customLex, true)
+  if (inflected !== null) return inflected
+
+  const prefixed = splitProductivePrefix(lower, customLex)
+  if (prefixed !== null) return prefixed
 
   const compound = splitCompoundWord(lower, customLex)
   if (compound !== null) return compound
@@ -1049,10 +1167,14 @@ function phonemizeWord (word, customLex) {
   return phonemizeWordByRules(lower)
 }
 
-const TOKEN_RE = /\/([^/\n]+)\/|[A-Za-z]+(?:'[A-Za-z]+)*|[;:,.!?¡¿—…"«»\u201C\u201D]/g
+const OVERRIDE_SPAN_RE = /\[([^\]]+)\]\(\/([^/\n)]*)\/\)|\/([^\s/][^/\n]*|[^\s/])\/|\/(\s+)\//g
+const TOKEN_RE = /\uE000([a-z]+)\uE001|[A-Za-z]+(?:'[A-Za-z]+)*'?|[&+]|(?<!@)@(?!@)|[;:,.!?¡¿—…"()\u201C\u201D]/g
 const PLAIN_ALPHA_KEY_RE = /^[a-z]+(?:'[a-z]+)*$/
-const ATTACH_LEFT_PUNCT = new Set([';', ':', ',', '.', '!', '?', '…', '»', '\u201D'])
-const ATTACH_RIGHT_PUNCT = new Set(['¡', '¿', '«', '\u201C'])
+const CAMEL_SPLIT_RE = /([a-z])(?=[A-Z])|([A-Z]+)(?=[A-Z][a-z])/g
+const CLAUSE_BREAK_PUNCT = new Set([';', ':', ',', '.', '!', '?', '—', '…'])
+const ATTACH_LEFT_PUNCT = new Set([';', ':', ',', '.', '!', '?', '…', ')', '\u201D'])
+const ATTACH_RIGHT_PUNCT = new Set(['¡', '¿', '(', '\u201C'])
+const SYMBOL_WORDS = Object.freeze({ '&': 'and', '+': 'plus', '@': 'at' })
 
 function applySpecialLexiconEntries (text, customLex) {
   if (customLex === null) {
@@ -1069,6 +1191,125 @@ function applySpecialLexiconEntries (text, customLex) {
   return text.replace(re, match => `/${customLex[match.toLowerCase()]}/`)
 }
 
+function encodeOverrideIndex (index) {
+  let n = index
+  let s = ''
+  do {
+    s = String.fromCharCode(97 + (n % 26)) + s
+    n = Math.floor(n / 26) - 1
+  } while (n >= 0)
+  return s
+}
+
+function decodeOverrideIndex (code) {
+  let n = 0
+  for (let i = 0; i < code.length; i++) {
+    n = n * 26 + (code.charCodeAt(i) - 96)
+  }
+  return n - 1
+}
+
+function extractInlineIpaOverrides (text) {
+  const overrides = []
+  const replaced = text.replace(OVERRIDE_SPAN_RE, (_m, _mdLabel, mdIpa, slashIpa) => {
+    const raw = mdIpa !== undefined ? mdIpa : (slashIpa ?? '')
+    const clean = raw.trim()
+    if (clean.length === 0) return ' '
+    const code = encodeOverrideIndex(overrides.length)
+    overrides.push(clean)
+    return `\uE000${code}\uE001`
+  })
+  return { replaced, overrides }
+}
+
+function isDirectlyKnownWholeWord (word, customLex) {
+  const lower = word.toLowerCase()
+  if (lookupDirectLexicon(lower, customLex) !== null) return true
+  if (lower.endsWith("'s") && lower.length > 2 && lookupDirectLexicon(lower.slice(0, -2), customLex) !== null) {
+    return true
+  }
+  return false
+}
+
+function firstSegmentVowelState (ipa, fallback) {
+  for (let i = 0; i < ipa.length; i++) {
+    const ch = ipa[i]
+    if (IPA_VOWELS.has(ch)) return true
+    if (IPA_CONSONANTS.has(ch)) return false
+  }
+  return fallback
+}
+
+function resolveContextualWord (item, customLex, futureVowel, isAllCapsText) {
+  const { text: word, atClauseStart, hasPrevWord, hasNextWord, nextWordLower } = item
+  const lower = word.toLowerCase()
+
+  if (customLex !== null && Object.hasOwn(customLex, lower)) {
+    return customLex[lower]
+  }
+
+  // 1. Single-letter tokens ('a', 'A', 'I', 'v', 'M', ...)
+  if (word.length === 1) {
+    if (word === 'a') return 'ɐ'
+    if (word === 'A') {
+      const isArticle =
+        (isAllCapsText || atClauseStart) &&
+        hasNextWord &&
+        !NON_ARTICLE_FOLLOWERS.has(nextWordLower)
+      return isArticle ? 'ɐ' : 'ˈA'
+    }
+    if (word === 'I') {
+      return (hasPrevWord || hasNextWord) ? 'ˌI' : 'ˈI'
+    }
+    return LETTER_PHONEMES[word.toUpperCase()]
+  }
+
+  // 2. Pluralized or possessive uppercase initialisms (APIs, GPUs, LLMs, CPU's)
+  if (/^[A-Z]{2,}'?s$/.test(word)) {
+    const base = word.endsWith("'s") ? word.slice(0, -2) : word.slice(0, -1)
+    if (SPELLED_INITIALISMS.has(base) || lookupDirectLexicon(base.toLowerCase(), null) === null) {
+      return appendPluralIpa(spellInitialism(base))
+    }
+  }
+
+  // 3. All-uppercase initialisms & acronyms (ES, API, CLI, CPU, GPU, STT, TTS, VAD, DTW, LLM, URL, JSON, SQL, ...)
+  if (/^[A-Z]{2,}$/.test(word)) {
+    if (SPELLED_INITIALISMS.has(word)) {
+      return spellInitialism(word)
+    }
+    if (!isAllCapsText && word === 'ID') {
+      return spellInitialism(word)
+    }
+    const knownWord = lookupDirectLexicon(lower, null)
+    if (knownWord === null && (word.length <= 5 || !/[AEIOUY]/.test(word))) {
+      return spellInitialism(word)
+    }
+  }
+
+  // 4. Context-sensitive unstressed English function words matching Misaki prosody
+  if (lower === 'the') {
+    return futureVowel === true ? 'ði' : 'ðə'
+  }
+  if (lower === 'to') {
+    if (futureVowel === null) return 'tu'
+    return futureVowel ? 'tʊ' : 'tə'
+  }
+  if (lower === 'an') return 'ɐn'
+  if (lower === 'of') return 'ʌv'
+  if (lower === 'in') return futureVowel === null ? 'ˈɪn' : 'ɪn'
+
+  // 5. Lowercase vowelless consonant abbreviations (e.g. "bf" from bf16, "fp" from fp16, "mp" from mp3)
+  if (
+    /^[a-z]{2,4}$/.test(lower) &&
+    !/[aeiouy]/.test(lower) &&
+    lookupDirectLexicon(lower, null) === null
+  ) {
+    return spellInitialism(lower)
+  }
+
+  return phonemizeWord(word, customLex)
+}
+
 export function phonemize (text, options = {}) {
   assertValidText(text, 'phonemize')
   if (!isPlainObject(options)) {
@@ -1081,49 +1322,130 @@ export function phonemize (text, options = {}) {
 
   const customLex = validateCustomLexicon(options.lexicon, 'phonemize')
   const preLexed = applySpecialLexiconEntries(text, customLex)
+  const { replaced, overrides } = extractInlineIpaOverrides(preLexed)
   const shouldNormalize = options.normalize === undefined ? true : Boolean(options.normalize)
-  const normalized = shouldNormalize ? normalizeText(preLexed) : preLexed.trim()
+  const normalized = shouldNormalize ? normalizeText(replaced) : replaced.trim()
   if (normalized.length === 0) {
     return ''
   }
 
-  const pieces = []
-  let attachNext = false
+  // 1. Tokenize & split unknown camelCase identifiers (evalAsync -> eval + Async, Float16Array -> Float + 16 + Array)
+  const items = []
+  let atClauseStart = true
+  let multiLetterWords = 0
+  let hasLowerAlpha = false
   let match
   TOKEN_RE.lastIndex = 0
 
   while ((match = TOKEN_RE.exec(normalized)) !== null) {
-    const [fullToken, rawIpa] = match
-    if (rawIpa !== undefined) {
-      const cleanIpa = rawIpa.trim()
-      if (cleanIpa.length > 0) {
-        if (attachNext && pieces.length > 0) {
-          pieces[pieces.length - 1] += cleanIpa
-          attachNext = false
-        } else {
-          pieces.push(cleanIpa)
-        }
-      }
+    const [fullToken, overrideCode] = match
+    if (overrideCode !== undefined) {
+      items.push({ kind: 'ipa', ipa: overrides[decodeOverrideIndex(overrideCode)] })
+      atClauseStart = false
+      continue
+    }
+
+    if (Object.hasOwn(SYMBOL_WORDS, fullToken)) {
+      items.push({ kind: 'word', text: SYMBOL_WORDS[fullToken], atClauseStart })
+      atClauseStart = false
       continue
     }
 
     if (fullToken.length === 1 && !/[A-Za-z]/.test(fullToken)) {
-      if (ATTACH_LEFT_PUNCT.has(fullToken) && pieces.length > 0) {
-        pieces[pieces.length - 1] += fullToken
-      } else if (ATTACH_RIGHT_PUNCT.has(fullToken)) {
-        pieces.push(fullToken)
-        attachNext = true
-      } else if (fullToken === '—') {
-        pieces.push('—')
-      } else if (pieces.length > 0) {
-        pieces[pieces.length - 1] += fullToken
-      } else {
-        pieces.push(fullToken)
+      items.push({ kind: 'punct', text: fullToken })
+      if (CLAUSE_BREAK_PUNCT.has(fullToken)) {
+        atClauseStart = true
       }
       continue
     }
 
-    const ipa = phonemizeWord(fullToken, customLex)
+    const hasCamelBoundary =
+      !/^[A-Z]{2,}'?s$/.test(fullToken) &&
+      /[a-z][A-Z]|[A-Z]{2,}[a-z]/.test(fullToken) &&
+      !isDirectlyKnownWholeWord(fullToken, customLex)
+    const subWords = hasCamelBoundary
+      ? fullToken.replace(CAMEL_SPLIT_RE, '$1$2 ').split(' ')
+      : [fullToken]
+
+    for (let s = 0; s < subWords.length; s++) {
+      const w = subWords[s]
+      if (w.length > 1) multiLetterWords++
+      if (/[a-z]/.test(w)) hasLowerAlpha = true
+      items.push({ kind: 'word', text: w, atClauseStart })
+      atClauseStart = false
+    }
+  }
+
+  const isAllCapsText = multiLetterWords >= 2 && !hasLowerAlpha
+
+  // Annotate word adjacency for 'A' vs article 'a' and 'I' prosody
+  let seenPrevWord = false
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]
+    if (it.kind === 'word') {
+      it.hasPrevWord = seenPrevWord
+      seenPrevWord = true
+    } else if (it.kind === 'ipa') {
+      seenPrevWord = true
+    } else if (CLAUSE_BREAK_PUNCT.has(it.text)) {
+      seenPrevWord = false
+    }
+  }
+  let nextWordLower = ''
+  let hasNextWord = false
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]
+    if (it.kind === 'word') {
+      it.hasNextWord = hasNextWord
+      it.nextWordLower = nextWordLower
+      hasNextWord = true
+      nextWordLower = it.text.toLowerCase()
+    } else if (it.kind === 'punct' && CLAUSE_BREAK_PUNCT.has(it.text)) {
+      hasNextWord = false
+      nextWordLower = ''
+    }
+  }
+
+  // 2. Right-to-left phonological resolution with Misaki futureVowel liaison
+  let futureVowel = null
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]
+    if (it.kind === 'punct') {
+      if (CLAUSE_BREAK_PUNCT.has(it.text)) {
+        futureVowel = null
+      }
+    } else if (it.kind === 'ipa') {
+      futureVowel = firstSegmentVowelState(it.ipa, futureVowel)
+    } else {
+      it.ipa = resolveContextualWord(it, customLex, futureVowel, isAllCapsText)
+      futureVowel = firstSegmentVowelState(it.ipa, futureVowel)
+    }
+  }
+
+  // 3. Reassemble words and attached punctuation
+  const pieces = []
+  let attachNext = false
+
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]
+    if (it.kind === 'punct') {
+      const p = it.text
+      if (ATTACH_LEFT_PUNCT.has(p) && pieces.length > 0) {
+        pieces[pieces.length - 1] += p
+      } else if (ATTACH_RIGHT_PUNCT.has(p)) {
+        pieces.push(p)
+        attachNext = true
+      } else if (p === '—') {
+        pieces.push('—')
+      } else if (pieces.length > 0) {
+        pieces[pieces.length - 1] += p
+      } else {
+        pieces.push(p)
+      }
+      continue
+    }
+
+    const ipa = it.ipa
     if (ipa.length > 0) {
       if (attachNext && pieces.length > 0) {
         pieces[pieces.length - 1] += ipa

@@ -188,7 +188,7 @@ describe('Monorepo Package Metadata, Subpath Encapsulation, Tarball Assets, CLI 
       assert.ok(licText.includes('Ivo von Putzer Reibegg'))
     }
 
-    // Verify `npm pack --dry-run --json` packages `assets/tiktoken.bin.br` inside `mlx-stt`
+    // Verify `npm pack --dry-run --json` packages embedded Brotli assets & NOTICE in `mlx-stt` and `mlx-tts`
     const packCache = fs.mkdtempSync(path.join(os.tmpdir(), 'mlx-audio-pack-parity-'))
     try {
       const packRaw = execFileSync(
@@ -202,6 +202,25 @@ describe('Monorepo Package Metadata, Subpath Encapsulation, Tarball Assets, CLI 
       assert.equal(packedPaths.has('index.js'), true)
       assert.equal(packedPaths.has('index.d.ts'), true)
       assert.equal(packedPaths.has('LICENSE'), true)
+
+      const ttsPackRaw = execFileSync(
+        'npm',
+        ['pack', '--dry-run', '--json', '--workspace=packages/tts', '--cache', packCache],
+        { cwd: ROOT, encoding: 'utf8' }
+      )
+      const ttsPackJson = JSON.parse(ttsPackRaw)
+      const ttsFiles = ttsPackJson[0]?.files ?? []
+      const ttsPackedPaths = new Set(ttsFiles.map(f => f.path))
+      assert.equal(ttsPackedPaths.has('assets/en_lexicon.bin.br'), true)
+      assert.equal(ttsPackedPaths.has('NOTICE'), true)
+      assert.equal(ttsPackedPaths.has('index.js'), true)
+      assert.equal(ttsPackedPaths.has('index.d.ts'), true)
+      assert.equal(ttsPackedPaths.has('LICENSE'), true)
+      assert.equal(ttsFiles.some(f => f.path.includes('build-en-lexicon')), false)
+
+      const noticeText = fs.readFileSync(path.join(ROOT, 'packages/tts/NOTICE'), 'utf8')
+      assert.ok(noticeText.includes('hexgrad/misaki'))
+      assert.ok(noticeText.includes('Apache License, Version 2.0'))
     } finally {
       fs.rmSync(packCache, { recursive: true, force: true })
     }

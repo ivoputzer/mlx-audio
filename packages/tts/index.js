@@ -23,6 +23,7 @@ export {
 
 export {
   ENGLISH_LEXICON,
+  clearPhonemizerCache,
   numberToWords,
   normalizeText,
   phonemizeWordByRules,
